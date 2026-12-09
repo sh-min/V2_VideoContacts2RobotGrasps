@@ -1,0 +1,100 @@
+# VideoContacts2RobotGrasps
+
+**From Video Contacts to Robot Grasps** · 사람손 영상을 로봇손으로 변환하고, 영상에서 관찰한 손끝 접촉으로 물체를 들어 올릴 수 있는지 MuJoCo에서 확인하는 연구 코드다.
+
+손가락마다 두 위치를 구분한다. **손가락 dot**은 로봇 손끝 패드 안쪽에 고정된 점으로 손가락과 함께 움직인다. **목표 dot**은 같은 영상에서 얻은 물체 표면의 점으로 물체와 함께 움직인다. 두 위치는 손가락 이름으로 대응시키며, 물체 쪽 목표는 합성 영상에서 추정한 기하학적 참조다. 실제 접촉 여부는 시뮬레이션에서 하중을 측정해 판정한다.
+
+## 단계별 코드
+
+| 단계 | 입력 → 출력 | 구현 |
+| --- | --- | --- |
+| 1. 사람손 → 로봇손 | HRDexDB 시연, MANO, 카메라 보정 → 원래 프레임 번호가 붙은 손목·관절 궤적과 물체 메시 | [영상 리타게팅](video_grasps/stage01_retarget) |
+| 2. 로봇 손끝 dot | 변환된 관절 궤적과 같은 손 모델 → 프레임별 패드 안쪽 중심과 방향 | [패드 모델과 FK](video_grasps/stage02_fingertips/pads.py) |
+| 3. 물체 표면 목표 | 같은 프레임의 손끝 dot과 로봇 렌더링용 메시 → 손가락별 표면점, 법선, 삼각형 ID, 무게중심 좌표, 로봇 쪽 대응점과 간격 | [표면 목표 추출](video_grasps/stage03_surface_targets/targets.py) |
+| 4. 벌림·접근 | 현재 손끝, 참조 궤적, 목표점 → 손가락별 벌림 조절과 손목·관절 명령 | [접근 정책과 PPO](video_grasps/stage04_approach), [공통 보상](video_grasps/stage04_approach/reward.py), [도달 가능한 궤적 계산](video_grasps/stage04_approach/workspace.py) |
+| 5. dot 인양 | 자유 물체와 힘 제한이 있는 손끝 대역 → 실제 하중, 테이블 이탈, 인양 높이와 연속 유지 시간 | [물리 장면](video_grasps/stage05_lift/scene.py), [인양 관측 및 전달](video_grasps/stage05_lift/episode.py) |
+| 6. 로봇손 최종 평가 | 접근부터 성공한 dot의 실측 궤적 → 원래 손의 관절·손목 명령 → 같은 물체를 든 결과 | [구속된 역기구학](video_grasps/kinematics.py), [네이티브 손 재생](video_grasps/stage06_robot_hand/replay.py) |
+
+Robotiq 2F-85(2지), Shadow DEX-EE(3지), LEAP(4지), Shadow Hand(5지)의 원래 관절·액추에이터 구성을 사용한다. Stage 3에서 사용할 손가락을 선택하면 그 이름과 순서가 이후 단계까지 유지된다. 좌표 단위는 m, 힘은 N, 시간은 s다.
+
+## 설치와 시연 준비
+
+Python 3.10 또는 3.11에서 저장소 루트의 패키지를 설치한다. 접근 정책을 사용할 때는 PyTorch가 포함된 선택 의존성을 설치한다.
+
+```bash
+python -m pip install -e '.[policy]'
+```
+
+Stage 1은 같은 연구의 공개 모듈을 특정 커밋에 고정해 사용한다. 원본 시연과 MANO 파라미터를 준비하고, 해당 모듈의 안내에 따라 네이티브 손 모델을 준비한다. 입력 영상 렌더링에는 상위 모듈의 video 의존성이 추가로 필요하다. [리타게팅 코드와 데이터·모델 준비 방법](https://github.com/sh-min/ContactGuidedGraspRetargeting/tree/1235904d6c94ade0f5eb549a07570270e58a9be3)
+
+## 영상에서 목표점까지
+
+아래 환경변수는 사용하는 시연에 맞춰 지정한다. `FRAME`은 원본 시연의 프레임 ID다. `PAD_MM`은 렌더링용 손끝 메시에서 관찰할 패드 중심 주변 반경(mm)이며 파지 중 손가락 벌림을 정하는 값과 용도가 다르다.
+
+```bash
+python -m video_grasps.stage01_retarget plan --hand "$HAND" --processed "$CLIP" --episode "$EPISODE" --mano-model "$MANO" --output "$RUN" --stop-after retarget
+python -m video_grasps.stage01_retarget run --hand "$HAND" --processed "$CLIP" --episode "$EPISODE" --mano-model "$MANO" --output "$RUN" --stop-after retarget
+python -m video_grasps.stage02_fingertips --run "$RUN" --output "$RUN/fingertips.npz"
+python -m video_grasps.stage03_surface_targets --run "$RUN" --dots "$RUN/fingertips.npz" --frame "$FRAME" --pad-neighborhood-mm "$PAD_MM" --output "$RUN/targets.npz"
+```
+
+Stage 2는 `pad_centers_object_m`와 `pad_normals_object`를 `(프레임, 손가락, 3)` 배열로 저장한다. Stage 3은 프레임 하나에서 패드 안쪽을 향하는 로봇 표면 샘플을 원래 물체 삼각형에 대응시킨다. `--fingers F0 F2`처럼 활성 손가락을 지정할 수 있다. 로봇 표면 샘플과 물체 삼각형 사이에 허용하는 최대 거리는 기본 2 mm이며 `--max-gap-mm`으로 조정할 수 있다. 한 손가락이라도 조건을 만족하지 않으면 그 이름을 반환하며, 다른 프레임의 점으로 채우지 않는다. `gap_m`과 `robot_point_object`로 각 대응의 근거를 확인할 수 있다.
+
+## 접근 정책과 인양 검증
+
+[접근 정책](video_grasps/stage04_approach/policy.py)은 손목·액추에이터 출력을 내고, 각 손가락에 같은 신경망을 적용해 벌림 조정값을 낸다. 입력 끝에는 원래 손가락 순서대로 목표까지의 변위, 참조와 목표의 차이, 제어 목표까지의 변위, 닫힘 정도가 들어간다. 변위는 물체 반경으로 정규화한다. `project_approach`는 원하는 dot들을 하나의 손목과 관절 구성으로 함께 맞추고, 도달한 좌표와 잔여 오차를 돌려준다. 관절 범위와 속도는 이 단계에서, 물체·테이블과의 실제 접촉은 물리 장면에서 확인한다.
+
+2~5지는 같은 보상 함수를 쓴다. `AssignedPadReward`는 손가락별 거리와 지정한 위치에서 측정한 접촉력을 받아 평균과 가장 약한 손가락의 점수를 함께 계산한다. 목표 반경 안에서는 더 밀어도 위치 점수가 늘지 않는다. 모든 손가락이 맞닿아 물체를 들어 올린 상태의 유지 시간은 보상하고 과도한 힘에는 비용을 준다. `ApproachProgressReward`는 로봇 영상의 참조 궤적에 가까워진 정도를 측정하며, `ApproachRewardSettings.weight`로 학습이 진행될수록 이 항의 가중치를 줄일 수 있다. [공통 보상 구현](video_grasps/stage04_approach/reward.py)
+
+학습 환경이 관측·행동·보상을 수집하면 PPO 업데이트에 전달한다. 4·5단계는 라이브러리로 호출하며, 물리 측정값과 보상을 잇는 부분, dot의 힘 제어기와 데이터 수집 루프는 호출자가 제공한다. [PPO 업데이트](video_grasps/stage04_approach/ppo.py)
+
+Stage 5는 같은 평가식을 두 초기 조건에 적용한다.
+
+- `at_targets`는 손끝 대역을 목표점에 둔 상태에서 인양 가능성을 검사한다.
+- `from_approach`는 실제 초기 손 자세에서 벌림, 접근, 닫기, 인양, 유지까지 한 물리 상태를 이어간다. Stage 6은 이 조건의 최종 성공을 입력으로 받는다.
+
+준비한 MuJoCo 장면이 있으면 그대로 사용한다. 새 장면은 Stage 1의 물체 메시와 같은 로봇손에서 만들 수 있다. 테이블 높이와 물체 질량·마찰은 실험자가 지정한다. 아래는 Bash 예시이며 `OBJECT_FRICTION`, `SUPPORT_FRICTION`은 각각 미끄럼·비틀림·구름 마찰 계수 세 개를 담은 배열이다. 물체 충돌에는 메시의 볼록 껍질을 쓰고, 영상 표면 목표는 원래 삼각형에 유지한다. [공유 장면 생성](video_grasps/stage05_lift/tabletop.py)
+
+```bash
+python -m video_grasps.stage05_lift --run "$RUN" --output "$PREPARED" \
+  --object-mass-kg "$MASS_KG" --object-friction "${OBJECT_FRICTION[@]}" \
+  --support-friction "${SUPPORT_FRICTION[@]}" --table-z-m "$TABLE_Z_M" --timestep-s "$DT_S"
+```
+
+`DotScene`은 같은 장면의 테이블·물체를 읽어 독립적인 XYZ 구형 대역을 구성한다. 반경, 질량, 마찰, 손가락별 최대 힘은 호출 시 지정한다. 4단계에서 관절 범위 안으로 투영한 명령을 주어도 접촉 중에는 대역의 실측 위치가 달라질 수 있다. 6단계에서 이 실측 궤적을 원래 손으로 재생한다. 유한 면적 패드를 구성한 기존 dot 장면도 `DotLiftObserver`로 관측할 수 있다. `pad_points_local_m`은 각 대역의 몸체 좌표계에서 **로봇 패드의 대표점에 대응하는 물리점**이다. 중심과 접촉면 사이에 오프셋이 있으면 이를 명시한다.
+
+```python
+from video_grasps.stage05_lift import DotLiftObserver
+
+# scene.reset(...) 직후, targets는 Stage 3 NPZ에서 읽은 배열이다.
+observer = DotLiftObserver(scene.model, scene.data, targets, support_vertices,
+                           start_mode="from_approach", pad_points_local_m=probe_material_points)
+observer.observe("settle")
+for phase, forces_world_n in controller_steps:
+    scene.step(forces_world_n)
+    observer.observe(phase)
+result = observer.evidence.report()
+if result["success"]:
+    observer.save_for_robot_hand("runs/dot_episode.npz", initial_wrist_world=start_wrist,
+                                 initial_native_controls=start_controls)
+```
+
+매 물리 스텝에서 테이블 반력, 목표 주변의 하중 중심, 각 손가락이 부담한 힘, 물체 바닥의 상승량을 확인한다. 기본 인양 기준은 8 cm 이상과 최종 연속 유지 0.4초다. 목표점에서 시작한 결과와 접근부터 시작한 결과는 따로 기록한다.
+
+## 네이티브 로봇손으로 평가
+
+```bash
+python -m video_grasps.stage06_robot_hand --run "$RUN" --episode runs/dot_episode.npz --config "$SCENE_CONFIG"
+```
+
+`SCENE_CONFIG`는 준비된 MuJoCo 장면을 가리키는 JSON이다. `prepared`는 설정 파일 기준으로 `scene.xml`을 담은 디렉터리, `embodiment`는 Stage 1의 손 ID다. 나머지 필드는 실험에서 사용할 손목 제어기의 `wrist_position_kp`, `wrist_position_kd`, `wrist_rotation_kp`, `wrist_rotation_kd`, `wrist_force_limit_n`, `wrist_torque_limit_nm`이다. 장면에는 원래 네이티브 손, 자유 관절 `robot_free`와 `object_free`, 몸체 `robot_root`와 `object`, 수평 `support_surface`와 `object_collision`이 있어야 한다. 구형 dot 장면과 네이티브 손 장면의 물체 충돌 메시·질량·테이블이 일치하는지 검사한다.
+
+`trajectory_fit`은 손끝 추적 오차를, `native_lift.success`는 실제 손가락의 지정 접촉으로 물체를 들고 유지했는지를 나타낸다. 네이티브 평가는 MuJoCo 시뮬레이션이다.
+
+## 검증
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+손 모델까지 준비했다면 `CGR_MODEL_DIR`를 설정해 네 손의 실제 패드 바인딩 검사도 함께 실행한다.
