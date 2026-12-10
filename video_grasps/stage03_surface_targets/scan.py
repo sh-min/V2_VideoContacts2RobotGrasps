@@ -13,6 +13,8 @@ from .targets import MissingSurfaceWitness, surface_targets
 def scan_surface_targets(run, dots, preferred_frame, *, pad_neighborhood_m, max_gap_m=.002,
                          penetration_m=.001, fingers=None):
     run = Path(run)
+    if not isinstance(preferred_frame, (int, np.integer)) or isinstance(preferred_frame, (bool, np.bool_)) or preferred_frame < 0:
+        raise ValueError("Expected a nonnegative integer preferred source frame ID")
     if (not np.isfinite([pad_neighborhood_m, max_gap_m, penetration_m]).all()
             or min(pad_neighborhood_m, max_gap_m) <= 0 or penetration_m < 0):
         raise ValueError("Expected positive pad radius and gap and nonnegative penetration tolerance")
@@ -36,10 +38,12 @@ def scan_surface_targets(run, dots, preferred_frame, *, pad_neighborhood_m, max_
             raise ValueError("Expected two to five distinct native finger names")
         slots = [all_names.index(name) for name in names]
         ids, valid = traj['source_frame_ids'], traj['valid']
+        dot_ids, geometry_ids, dot_valid = pad['source_frame_ids'], geom['source_frame_ids'], pad['valid']
         if (ids.ndim != 1 or ids.dtype.kind not in 'iu' or not len(ids) or (ids < 0).any()
                 or (ids[1:] <= ids[:-1]).any() or valid.shape != ids.shape or valid.dtype.kind != 'b'
-                or not np.array_equal(ids, geom['source_frame_ids']) or not np.array_equal(ids, pad['source_frame_ids'])
-                or not np.array_equal(valid, pad['valid'])):
+                or dot_ids.dtype.kind not in 'iu' or geometry_ids.dtype.kind not in 'iu' or dot_valid.dtype.kind != 'b'
+                or not np.array_equal(ids, geometry_ids) or not np.array_equal(ids, dot_ids)
+                or not np.array_equal(valid, dot_valid)):
             raise ValueError("Frame IDs or validity masks disagree")
         centers = pad['pad_centers_object_m']
         for key, track in (('pad_centers_object_m', centers), ('pad_normals_object', pad['pad_normals_object']),
@@ -82,8 +86,14 @@ def scan_surface_targets(run, dots, preferred_frame, *, pad_neighborhood_m, max_
         except MissingSurfaceWitness as exc:
             report['missing_witnesses'][str(frame)] = list(exc.fingers)
             continue
-        report.update(status='selected', selected_frame=frame)
+        report.update(status='selected', selected_frame=frame, reason='surface_witness_for_every_finger')
         return report, targets
+    if not len(rows):
+        report['reason'] = 'no_valid_source_frames'
+    elif not candidates:
+        report['reason'] = 'center_distance_excludes_every_frame'
+    else:
+        report['reason'] = 'no_frame_has_all_palmar_witnesses'
     return report, None
 
 
