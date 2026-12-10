@@ -10,6 +10,14 @@ from ..stage02_fingertips import bind_pads
 from .surface import ObjectSurface, surface_samples
 
 
+class MissingSurfaceWitness(ValueError):
+    """The measured mesh has no eligible contact for one or more assigned fingers."""
+
+    def __init__(self, frame_id, fingers):
+        self.fingers = tuple(fingers)
+        super().__init__(f"Frame {frame_id} has no eligible surface witness for {', '.join(self.fingers)}")
+
+
 def _representative(cloud, gaps):
     direct = np.flatnonzero(gaps <= .002 + 1e-9)
     if not len(direct):
@@ -89,7 +97,7 @@ def surface_targets(run, dots, frame_id, *, pad_neighborhood_m, max_gap_m=.002, 
             i = _representative(combined["point_object"], combined["gap_m"])
             results.append({key: value[i] for key, value in combined.items()})
         if missing:
-            raise ValueError(f"Frame {frame_id} has no eligible surface witness for {', '.join(missing)}")
+            raise MissingSurfaceWitness(frame_id, missing)
         result = {key: np.stack([row[key] for row in results]) for key in results[0]}
         result.update(hand=hand.name, finger_names=binding.finger_names, source_frame_id=int(frame_id),
                       geometry_sha256=str(pad["geometry_sha256"]), trajectory_sha256=str(pad["trajectory_sha256"]),

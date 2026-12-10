@@ -54,6 +54,16 @@ python -m video_grasps.stage01_retarget refit --source "$OLD" --output "$NEW" --
 
 Stage 2는 `pad_centers_object_m`와 `pad_normals_object`를 `(프레임, 손가락, 3)` 배열로 저장한다. Stage 3은 프레임 하나에서 패드 안쪽을 향하는 로봇 표면 샘플을 원래 물체 삼각형에 대응시킨다. `--fingers F0 F2`처럼 활성 손가락을 지정할 수 있다. 로봇 표면 샘플과 물체 삼각형 사이에 허용하는 최대 거리는 기본 2 mm이며 `--max-gap-mm`으로 조정할 수 있다. 한 손가락이라도 조건을 만족하지 않으면 그 이름을 반환하며, 다른 프레임의 점으로 채우지 않는다. `gap_m`과 `robot_point_object`로 각 대응의 근거를 확인할 수 있다.
 
+한 프레임을 고르기 어려우면 같은 궤적 전체에서 모든 활성 손가락의 표면 대응점이 관찰된 프레임을 찾을 수 있다. 아래 명령은 지정한 프레임에 가까운 순서로 검사하고, 거리가 같으면 앞선 프레임을 선택한다. 패드 중심에서 원래 물체 메시까지의 거리는 검색 범위를 좁히는 데 쓰고, 최종 대응점에는 위 단일 프레임 추출과 같은 기준을 적용한다.
+
+```bash
+python -m video_grasps.stage03_surface_targets scan --run "$RUN" --dots "$RUN/fingertips.npz" \
+  --preferred-frame "$FRAME" --pad-neighborhood-mm "$PAD_MM" \
+  --report "$RUN/contact_scan.json" --output "$RUN/targets_from_scan.npz"
+```
+
+보고서의 `selected_frame`에는 모든 손가락의 대응점을 얻은 원본 프레임 번호가 담긴다. 조건을 충족하는 프레임이 없으면 값은 `null`이며, CLI는 검사 결과만 저장하고 종료 코드 3을 반환한다. 이때 Stage 2의 손끝 좌표는 그대로 사용할 수 있다.
+
 ## 접근 정책과 인양 검증
 
 [접근 정책](video_grasps/stage04_approach/policy.py)은 손목·액추에이터 출력을 내고, 각 손가락에 같은 신경망을 적용해 벌림 조정값을 낸다. 입력 끝에는 원래 손가락 순서대로 목표까지의 변위, 참조와 목표의 차이, 제어 목표까지의 변위, 닫힘 정도가 들어간다. 변위는 물체 반경으로 정규화한다. `project_approach`는 원하는 dot들을 하나의 손목과 관절 구성으로 함께 맞추고, 도달한 좌표와 잔여 오차를 돌려준다. 관절 범위와 속도는 이 단계에서, 물체·테이블과의 실제 접촉은 물리 장면에서 확인한다.
