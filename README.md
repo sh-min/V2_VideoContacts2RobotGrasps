@@ -100,6 +100,17 @@ python -m video_grasps.stage01_retarget.haco_audit --run "$OLD_FIT" \
 
 `haco_contact_audit.json`에는 접촉 목표의 삼각형과 가림 분류가 기록된다. 패드 표본이 물체 표면 2 mm 이내, 지정 영역 5 mm 이내에 있고 방향과 가림 판정도 맞으면 대응을 기록한다. `digit_summary`의 손가락별 도달 수와 `simultaneous_witness_frames`를 같은 기준으로 검사한 기존 결과와 비교할 수 있다.
 
+#### HaCO와 Net1·Net2 목표의 정적 비교
+
+완료된 HaCO 합성과 같은 원본 프레임의 Net1·Net2 후보를 사용한다. HaCO 직접 조건은 손가락별 후보를 대표하는 측정 표면점을 고른다. 네트워크 조건은 HaCO 영역에서 12 mm 이내에 있고 같은 면을 향하는 후보만 쓴다. 각 후보에서 같은 MuJoCo 기구학을 사용해 **한 손목과 12개 관절 명령**을 함께 구한다. 물체는 측정 자세에 고정하고, 테이블 높이는 영상 첫 1초에 기록된 물체 밑면의 중앙값으로 계산한다. 목적함수는 가장 맞지 않는 패드의 오차를 줄인다.
+
+```bash
+python -m video_grasps.stage01_retarget.compare_condex_alignment \
+  --run "$HACO_FIT" --frame 78 --candidates "$NETWORK_PROPOSALS" --output "$RESULT"
+```
+
+후보 NPZ에는 `source_frame_id`, `geometry_sha256`, `reference_sha256`, `native_finger_names`와 `points_object`, `normals_object`, `triangle_ids`가 필요하다. 순서는 F0, F1, F2이고 좌표는 물체 기준 미터, 법선은 표면 바깥 방향이다. `alignment_report.json`에는 목표면을 맞춘 패드 수, 패드별 오차, 관절 범위 여유, 손가락·물체·테이블 사이 간격이 저장된다. 이 평가는 접촉을 시작할 수 있는 한 자세의 기하학적 검사다.
+
 ## 접근 정책과 인양 검증
 
 [접근 정책](video_grasps/stage04_approach/policy.py)은 손목·액추에이터 출력을 내고, 각 손가락에 같은 신경망을 적용해 벌림 조정값을 낸다. 입력 끝에는 원래 손가락 순서대로 목표까지의 변위, 참조와 목표의 차이, 제어 목표까지의 변위, 닫힘 정도가 들어간다. 변위는 물체 반경으로 정규화한다. `project_approach`는 원하는 dot들을 하나의 손목과 관절 구성으로 함께 맞추고, 도달한 좌표와 잔여 오차를 돌려준다. 관절 범위와 속도는 이 단계에서, 물체·테이블과의 실제 접촉은 물리 장면에서 확인한다.
