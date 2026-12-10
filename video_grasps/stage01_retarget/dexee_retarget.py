@@ -1,0 +1,185 @@
+"""Fit the native DexEE fingers while guiding the filmed wrist from MANO landmarks."""
+import argparse
+import json
+from pathlib import Path
+
+import numpy as np
+from scipy.optimize import minimize
+from scipy.spatial.distance import cdist
+
+from grasp_retargeting.kinematics import camera_extrinsics, filter_trajectory, surface_samples
+from grasp_retargeting.mesh_geometry import hull_plane_distance, sample_collision_grid, transform_points
+from grasp_retargeting.native_hands import NativeHand
+
+from .audit import world_up_in_camera, wrist_metrics
+from .wrist import PALM_GUIDE, WRIST_GUIDES, palm_wrist_pose
+
+
+HAND = 'shadow_dexee'
+TIP_INDICES = [4, 8, 12]  # Native F0/F1/F2 correspond to MANO thumb/index/middle.
+GEOMETRY_KEYS = ('source_frame_ids', 'joints_cv', 'contact_mask', 'finger_labels',
+                 'contact_points_object', 'collision_field', 'grid_origin', 'grid_step',
+                 'object_pose_cv', 'hull_equations', 'fps', 'K')
+
+
+def contact_targets(geometry, i, human_fingers):
+    targets = {}
+    for f, finger in enumerate(human_fingers):
+        indices = np.flatnonzero(geometry['contact_mask'][i] & (geometry['finger_labels'] == finger))
+        if indices.size:
+            selected = np.linspace(0, indices.size - 1, min(8, indices.size), dtype=int)
+            targets[f] = geometry['contact_points_object'][i, indices[selected]]
+    return targets
+
+
+class DexeeFit:
+    """Pinned visual-fit objective evaluated in the guided hand frame."""
+
+    def __init__(self, hand, geometry):
+        self.hand = hand
+        self.geometry = geometry
+        self.field = geometry['collision_field'].astype(float)
+        self.mount_id = hand.model.site('attachment_site').id
+        self.knuckle_ids = [hand.model.body(f'F{f}/finger_knuckle').id for f in range(3)]
+        meshes = {str(gid): [hand.geom_mesh(gid)] for gid in hand.geom_ids}
+        self.samples = surface_samples(meshes, 64)
+        self.finger_geoms = []
+        for group in hand.entry['finger_groups']:
+            bodies = {hand.model.body(name).id for name in group['body_names']}
+            self.finger_geoms.append([str(gid) for gid in hand.geom_ids if hand.model.geom_bodyid[gid] in bodies])
+
+    def surfaces(self, object_from_hand):
+        return {gid: transform_points(points, object_from_hand @ self.hand.geom_pose(int(gid)))
+                for gid, points in self.samples.items()}
+
+    def guided_root(self, joints, shift):
+        root = palm_wrist_pose(self.hand.tips(), self.hand.data.site_xpos[self.mount_id],
+                               self.hand.data.xpos[self.knuckle_ids], joints)
+        root[:3, 3] += .01 * shift
+        return root
+
+    def frame(self, i, previous, neutral, max_iterations):
+        hand, geometry = self.hand, self.geometry
+        joints = geometry['joints_cv'][i]
+        target_tips = joints[TIP_INDICES]
+        finger_targets = contact_targets(geometry, i, hand.entry['human_fingers'])
+        object_from_camera = np.linalg.inv(geometry['object_pose_cv'][i])
+
+        def loss(x):
+            controls = hand.centre + hand.half * x[:-3]
+            hand.set_qpos(hand.controls_to_qpos(controls))
+            try:
+                root = self.guided_root(joints, x[-3:])
+            except ValueError:
+                # An inadmissible trial posture can collapse the palm axis.
+                return np.inf
+            tip_error = transform_points(hand.tips(), root) - target_tips
+            cost = .4 * np.mean(tip_error**2) / .02**2
+            surfaces = self.surfaces(object_from_camera @ root)
+            distances = sample_collision_grid(np.concatenate(list(surfaces.values())), self.field,
+                                              geometry['grid_origin'], geometry['grid_step'])
+            depth = np.maximum(.0007 - distances, 0) / .003
+            count = min(32, len(depth))
+            cost += 50 * np.mean(np.partition(depth, -count)[-count:]**2)
+            for f, target in finger_targets.items():
+                surface = np.concatenate([surfaces[gid] for gid in self.finger_geoms[f]])
+                squared_gap = cdist(target, surface, 'sqeuclidean').min(axis=1)
+                cost += .3 * squared_gap.mean() / .005**2
+            cost += .2 * np.mean((x[:-3] - previous)**2) + .1 * np.sum(x[-3:]**2)
+            return float(cost)
+
+        start = np.r_[previous, np.zeros(3)]
+        start_loss = loss(start)
+        if not np.isfinite(start_loss):
+            start[:-3] = neutral
+            start_loss = loss(start)
+        if not np.isfinite(start_loss):
+            raise ValueError(f'Invalid geometry at source frame {geometry["source_frame_ids"][i]}')
+        fit = minimize(loss, start, method='L-BFGS-B', bounds=[(-1., 1.)] * len(previous) + [(-3., 3.)] * 3,
+                       options={'maxiter': max_iterations, 'eps': 1e-5, 'ftol': 1e-7})
+        accepted = np.isfinite(fit.fun) and fit.fun <= start_loss and np.isfinite(fit.x).all()
+        chosen = fit.x if accepted else start
+        hand.set_qpos(hand.controls_to_qpos(hand.centre + hand.half * chosen[:-3]))
+        return chosen[:-3].copy(), self.guided_root(joints, chosen[-3:]), bool(accepted and fit.success)
+
+
+def run(args):
+    output = args.output
+    with np.load(output / 'geometry.npz', allow_pickle=False) as archive:
+        geometry = {key: archive[key] for key in GEOMETRY_KEYS}
+    ids, joints, object_poses = (geometry[key] for key in ('source_frame_ids', 'joints_cv', 'object_pose_cv'))
+    camera, _ = camera_extrinsics(output, ids)
+    up = world_up_in_camera(args.world_up_file, camera, object_poses) if args.world_up_file else None
+    hand = NativeHand(HAND)
+    if list(hand.entry['human_fingers']) != [0, 1, 2]:
+        raise ValueError('DexEE F0/F1/F2 must correspond to thumb/index/middle')
+    neutral = np.clip(hand.entry['neutral_ctrl'], *hand.control_bounds.T)
+    hand.set_qpos(hand.controls_to_qpos(neutral))
+    solver = DexeeFit(hand, geometry)
+    # Catch missing anatomical landmarks before entering the per-frame optimizer.
+    for i, frame in enumerate(ids):
+        try:
+            solver.guided_root(joints[i], np.zeros(3))
+        except ValueError as exc:
+            raise ValueError(f'Source frame {frame}: {exc}') from exc
+
+    neutral_normalized = np.clip((neutral - hand.centre) / hand.half, -1., 1.)
+    previous = neutral_normalized.copy()
+    raw_controls, raw_roots, converged = [], [], []
+    for i in range(len(ids)):
+        previous, root, ok = solver.frame(i, previous, neutral_normalized, args.max_iterations)
+        raw_controls.append(hand.centre + hand.half * previous)
+        raw_roots.append(root)
+        converged.append(ok)
+        if i % 15 == 0 or i == len(ids) - 1:
+            print(f'DexEE {args.wrist_guide} wrist fit {i+1}/{len(ids)}', flush=True)
+
+    raw_controls, raw_roots = np.asarray(raw_controls), np.asarray(raw_roots)
+    controls, root_world, _ = filter_trajectory(raw_controls, raw_roots, camera, args.sigma)
+    roots = camera @ root_world
+    qpos = np.array([hand.controls_to_qpos(control) for control in controls])
+    penetration, mounts, fitted_tips, fitted_knuckles = [], [], [], []
+    for i, posture in enumerate(qpos):
+        hand.set_qpos(posture)
+        mounts.append(transform_points(hand.data.site_xpos[[solver.mount_id]], roots[i])[0])
+        fitted_knuckles.append(transform_points(hand.data.xpos[solver.knuckle_ids], roots[i]))
+        fitted_tips.append(transform_points(hand.tips(), roots[i]))
+        surfaces = solver.surfaces(np.linalg.inv(object_poses[i]) @ roots[i])
+        distance = hull_plane_distance(np.concatenate(list(surfaces.values())), geometry['hull_equations'])
+        penetration.append(float(np.maximum(-distance, 0).max()))
+    mounts, fitted_tips, fitted_knuckles = map(np.asarray, (mounts, fitted_tips, fitted_knuckles))
+    human_tips = joints[:, TIP_INDICES]
+    metrics = wrist_metrics(joints[:, 0], human_tips.mean(axis=1), mounts, fitted_tips.mean(axis=1),
+                            object_poses[:, :3, 3], up_cv=up, intrinsics=geometry['K'], frame_ids=ids,
+                            human_knuckle_centers_cv=joints[:, [5, 9]].mean(axis=1),
+                            robot_knuckle_centers_cv=fitted_knuckles[:, 1:].mean(axis=1))
+    hand.save_render_cache(output, qpos)
+    np.savez_compressed(output / 'trajectory.npz', qpos=qpos.astype(np.float32), controls=controls,
+                        root_pose_cv=roots, joint_names=hand.joint_names, control_names=hand.control_names,
+                        source_frame_ids=ids, valid=np.ones(len(qpos), bool), embodiment=HAND, side='right',
+                        source_revision=hand.entry['source']['revision'], fps=geometry['fps'],
+                        refinement_converged=converged, penetration_after_m=penetration,
+                        unsmoothed_controls=raw_controls, unsmoothed_root_pose_cv=raw_roots,
+                        native_control_bounds=hand.control_bounds, smoothing_sigma_frames=args.sigma,
+                        wrist_guide=args.wrist_guide, fitted_mount_cv_m=mounts, fitted_tips_cv_m=fitted_tips,
+                        fitted_knuckles_cv_m=fitted_knuckles)
+    report = dict(hand=HAND, fingers=hand.entry['finger_count'], frames=len(ids), joint_positions=hand.model.nq,
+                  native_controls=hand.model.nu, human_finger_mapping=hand.entry['human_fingers'],
+                  solver_converged_frames=int(np.sum(converged)), smoothing_sigma_frames=args.sigma,
+                  max_sampled_penetration_after_smoothing_mm=float(np.max(penetration) * 1000),
+                  mean_fitted_tip_error_mm=float(np.linalg.norm(fitted_tips - human_tips, axis=2).mean() * 1000),
+                  wrist_guide=args.wrist_guide, wrist_metrics=metrics,
+                  knuckle_landmarks={'robot': ['F1/finger_knuckle', 'F2/finger_knuckle'], 'MANO': [5, 9]})
+    (output / 'native_retarget_report.json').write_text(json.dumps(report, indent=2, allow_nan=False) + '\n')
+    print(json.dumps(report, indent=2), flush=True)
+
+
+if __name__ == '__main__':
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument('--hand', choices=(HAND,), required=True)
+    cli.add_argument('--output', type=Path, required=True)
+    cli.add_argument('--sigma', type=float, default=2.5)
+    cli.add_argument('--max-iterations', type=int, default=60)
+    cli.add_argument('--wrist-guide', choices=WRIST_GUIDES, default=PALM_GUIDE)
+    cli.add_argument('--world-up-file', type=Path)
+    run(cli.parse_args())

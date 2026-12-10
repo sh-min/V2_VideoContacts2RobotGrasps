@@ -38,6 +38,18 @@ python -m video_grasps.stage02_fingertips --run "$RUN" --output "$RUN/fingertips
 python -m video_grasps.stage03_surface_targets --run "$RUN" --dots "$RUN/fingertips.npz" --frame "$FRAME" --pad-neighborhood-mm "$PAD_MM" --output "$RUN/targets.npz"
 ```
 
+### DexEE 합성 영상의 손목 방향
+
+3지 DexEE는 원본 사람 손에서 엄지·검지·중지의 손끝 중심, 손목, 검지·중지의 손가락 뿌리를 읽는다. 손목에서 손끝으로 향하는 방향과 손가락 뿌리에서 손끝으로 향하는 방향에 같은 각도 가중치를 준다. 로봇도 실제 관절 자세에서 같은 두 방향을 계산해 손 전체를 회전시키고, 두 손가락 뿌리의 좌우 순서로 손의 비틀림을 정한다. 따라서 원본 시연과 카메라 시점에 따라 화면에 나타나는 방향이 달라진다.
+
+기존 변환 폴더에 `geometry.npz`와 `geometry_report.json`이 있으면 측정한 사람 관절과 물체 기하를 재사용할 수 있다. `OLD`는 기존 변환 폴더, `NEW`는 새 출력 폴더다. 아래 예시에서 `BASELINE`은 **원본 프레임 0부터** 시작하는 기존 합성 영상이다. 기존 영상이 원본의 일부만 담고 있으면 `--baseline`을 생략한다. 측정 자료를 옮겼다면 `--processed`와 `--camera-calibration`으로 경로를 지정한다.
+
+```bash
+python -m video_grasps.stage01_retarget refit --source "$OLD" --output "$NEW" --render --baseline "$BASELINE"
+```
+
+수정된 합성은 `mesh_depth.mp4`에, 원본·기존·수정본 비교는 `comparison.mp4`에 저장된다. `native_retarget_report.json`의 `wrist_metrics`에는 최종 관절 자세에서 측정한 손목 각도와 손가락 뿌리의 화면상 위치가 담긴다. `robot_knuckles_minus_tips_v_px`가 음수면 검지·중지에 대응하는 두 로봇 손가락 뿌리의 중점이 세 손끝 중심보다 화면 위에 있다. 이후 Stage 2와 3을 실행할 때는 `RUN="$NEW"`로 지정해 바뀐 손 자세에서 접촉점을 다시 구한다.
+
 Stage 2는 `pad_centers_object_m`와 `pad_normals_object`를 `(프레임, 손가락, 3)` 배열로 저장한다. Stage 3은 프레임 하나에서 패드 안쪽을 향하는 로봇 표면 샘플을 원래 물체 삼각형에 대응시킨다. `--fingers F0 F2`처럼 활성 손가락을 지정할 수 있다. 로봇 표면 샘플과 물체 삼각형 사이에 허용하는 최대 거리는 기본 2 mm이며 `--max-gap-mm`으로 조정할 수 있다. 한 손가락이라도 조건을 만족하지 않으면 그 이름을 반환하며, 다른 프레임의 점으로 채우지 않는다. `gap_m`과 `robot_point_object`로 각 대응의 근거를 확인할 수 있다.
 
 ## 접근 정책과 인양 검증
