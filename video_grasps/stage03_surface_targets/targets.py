@@ -7,6 +7,7 @@ from grasp_retargeting.native_hands import NativeHand
 
 from ..files import digest
 from ..stage02_fingertips import bind_pads
+from ..stage02_fingertips.pads import in_pad_neighborhood
 from .surface import ObjectSurface, surface_samples
 
 
@@ -73,10 +74,7 @@ def surface_targets(run, dots, frame_id, *, pad_neighborhood_m, max_gap_m=.002, 
                 pose = transform @ hand.geom_pose(gid)
                 samples = surface_samples(hand.geom_mesh(gid), samples_per_mesh, seed + gid)
                 points = samples @ pose[:3, :3].T + pose[:3, 3]
-                offsets = points - centers[slot]
-                near = np.linalg.norm(offsets, axis=1) <= pad_neighborhood_m
-                from_interior = points - inner[slot]
-                near &= (from_interior @ axes[slot]) > .5 * np.linalg.norm(from_interior, axis=1)
+                near = in_pad_neighborhood(points, centers[slot], axes[slot], inner[slot], pad_neighborhood_m)
                 if not near.any():
                     continue
                 found = surface.candidates(points[near], max_gap_m, penetration_m)

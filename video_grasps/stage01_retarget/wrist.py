@@ -3,7 +3,7 @@
 import numpy as np
 
 
-FIT_VERSION = 3
+FIT_VERSION = 4
 PALM_GUIDE = "human-palm"
 WRIST_GUIDES = (PALM_GUIDE,)
 

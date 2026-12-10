@@ -24,6 +24,13 @@ class PadBinding:
     centers_geom: np.ndarray
 
 
+def in_pad_neighborhood(points, center, axis, interior, radius_m):
+    """Select samples near the pad center on its flexion-facing side."""
+    from_interior = points - interior
+    return ((np.linalg.norm(points - center, axis=1) <= radius_m)
+            & ((from_interior @ axis) > .5 * np.linalg.norm(from_interior, axis=1)))
+
+
 def _geom_rotation(model, geom):
     matrix = np.empty(9)
     mujoco.mju_quat2Mat(matrix, model.geom_quat[geom])

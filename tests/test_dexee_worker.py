@@ -106,6 +106,7 @@ class DexeeWorkerTests(unittest.TestCase):
                 self.assertTrue(np.all(result['self_distance_capped_m'] >= .001 - 1e-8))
                 np.testing.assert_array_equal(result['native_cross_finger_penetration_m'], np.zeros((2, 3)))
                 self.assertEqual(result['fit_version'], dexee_retarget.FIT_VERSION)
+                self.assertEqual(str(result['contact_objective']), 'inward_distal_pad_region')
                 delta = np.abs(np.diff(result['unsmoothed_controls'], axis=0))[0]
                 self.assertGreater(delta.max(), .05)
                 self.assertTrue(np.all(delta <= result['native_command_slew_rad_s'] / 30. + 1e-10))
@@ -118,6 +119,8 @@ class DexeeWorkerTests(unittest.TestCase):
                 native = dexee_retarget.NativeHand(hand)
                 self.assertTrue((native.model.geom_group[saved['geom_ids']] == 0).all())
             self.assertEqual(fingertip_trajectory(output)['pad_centers_object_m'].shape, (2, 3, 3))
-            audit = json.loads((output / 'native_retarget_report.json').read_text())['wrist_metrics']
+            report = json.loads((output / 'native_retarget_report.json').read_text())
+            self.assertEqual(report['contact_objective']['name'], 'inward_distal_pad_region')
+            audit = report['wrist_metrics']
             self.assertEqual(audit['reference_inverted_frames'], 0)
             self.assertEqual(audit['examples'][0]['source_frame'], 100)

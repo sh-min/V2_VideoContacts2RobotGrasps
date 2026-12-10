@@ -44,6 +44,8 @@ python -m video_grasps.stage03_surface_targets --run "$RUN" --dots "$RUN/fingert
 
 첫 프레임은 영상 시작 자세에 맞춘다. 그 다음부터 손가락별 명령은 DexEE 모델의 PID 목표 변화율(`slewmax`)과 실제 프레임 간격을 따른다. 손을 굽혀도 접촉점에 닿을 수 있도록 손목 위치 보정은 이전 프레임에서 이어서 구한다.
 
+접촉이 표시된 프레임에서는 각 손가락의 **끝마디 안쪽 센서 패드**가 시연의 물체 접촉 영역에 가까워지도록 관절을 맞춘다. Stage 2와 같은 패드 중심과 안쪽 방향을 사용하고, 센서 메시에서 안쪽을 향하는 표면을 여러 점으로 샘플링한다. 물체 표면 방향을 구할 수 있으면 패드가 그 면을 마주보도록 하며, 표면을 따른 3 mm 이내의 위치 차이는 허용한다. 표면에 수직인 간격에는 계속 비용을 준다. 손가락 전체 표면은 물체 관통 검사에 쓴다. 이 설정은 `native_retarget_report.json`의 `contact_objective`에 기록된다.
+
 DexEE는 서로 다른 손가락의 충돌 형상과 영상에 그리는 각 부품의 볼록 껍질 사이에 **1 mm 간격**을 두고 관절 자세를 맞춘다. 이 값은 손가락과 물체 사이의 허용 간격과 독립적이다. 시간 평활화가 간격이나 액추에이터 속도 조건을 위반하면 검사를 통과하는 원래 자세 쪽으로 조정한다. `native_retarget_report.json`의 `self_collision`에 저장 프레임의 최소 간격과 관통 깊이를 기록한다. 거리 조회는 2 mm에서 잘리므로 `min_capped_distance_mm_by_pair`의 2는 ‘2 mm 이상’을 뜻한다.
 
 저장된 자세에서 실제 외형 메시의 삼각형 교차도 별도로 검사할 수 있다. Coal이 설치된 영상용 Python에서 아래 명령을 실행한다. `intersecting_frames`는 서로 다른 손가락의 외형이 교차한 원본 프레임 수다. 이 수치는 저장된 각 영상 프레임의 관절 자세를 기준으로 한다.
@@ -71,6 +73,13 @@ python -m video_grasps.stage03_surface_targets scan --run "$RUN" --dots "$RUN/fi
 ```
 
 보고서의 `selected_frame`에는 모든 손가락의 대응점을 얻은 원본 프레임 번호가 담긴다. 조건을 충족하는 프레임이 없으면 값은 `null`이며, CLI는 검사 결과만 저장하고 종료 코드 3을 반환한다. 이때 Stage 2의 손끝 좌표는 그대로 사용할 수 있다.
+
+같은 시연의 기존 DexEE 결과(`OLD_FIT`)와 손끝 패드로 맞춘 결과(`NEW`)는 아래 두 명령으로 비교한다. 첫 번째 보고서는 손가락별로 물체 메시의 2 mm 이내에 처음 들어온 표면 부위와 프레임을 기록한다. 한 프레임에서 여러 부위가 함께 관찰되면 그 순서는 알 수 없다. 두 번째 보고서는 세 손끝에 동시에 Stage 3 대응점이 생긴 모든 프레임을 세고, 새로 통과하거나 탈락한 프레임 번호를 기록한다. 두 검사 모두 저장된 자세와 메시를 사용한다. 하중을 받으며 물체를 들었는지는 이후 물리 평가에서 측정한다.
+
+```bash
+python -m video_grasps.stage01_retarget.first_touch --baseline "$OLD_FIT" --candidate "$NEW" --pad-neighborhood-mm 20 --max-gap-mm 2 --output "$NEW/first_touch.json"
+python -m video_grasps.stage03_surface_targets.compare_pads --baseline "$OLD_FIT" --candidate "$NEW" --pad-neighborhood-mm 20 --max-gap-mm 2 --inspect-frame 100 --output "$NEW/pad_comparison.json"
+```
 
 ## 접근 정책과 인양 검증
 

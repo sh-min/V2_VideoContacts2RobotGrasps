@@ -6,7 +6,6 @@ from pathlib import Path
 
 import numpy as np
 from scipy.optimize import minimize
-from scipy.spatial.distance import cdist
 
 from grasp_retargeting.kinematics import camera_extrinsics, filter_trajectory, surface_samples
 from grasp_retargeting.mesh_geometry import hull_plane_distance, sample_collision_grid, transform_points
@@ -15,12 +14,14 @@ from grasp_retargeting.native_hands import NativeHand
 from .audit import world_up_in_camera, wrist_metrics
 from .motion import command_bounds, control_slew_rates
 from .motion_audit import trajectory_motion
+from .pad_contact import PadContactFit
 from .safe_trajectory import safe_filtered_controls
 from .self_collision import FingerSelfCollision
 from .wrist import FIT_VERSION, PALM_GUIDE, WRIST_GUIDES, palm_wrist_pose
 
 
 HAND = 'shadow_dexee'
+CONTACT_OBJECTIVE = 'inward_distal_pad_region'
 # The larger query horizon keeps the signed constraint informative on both
 # sides of the required clearance. Distances beyond this horizon are capped.
 FINGER_CLEARANCE_M = .001
@@ -64,10 +65,7 @@ class DexeeFit:
         self.finger_length = np.linalg.norm(self.reference_tips - self.reference_knuckles, axis=1).mean()
         meshes = {str(gid): [hand.geom_mesh(gid)] for gid in hand.geom_ids}
         self.samples = surface_samples(meshes, 64)
-        self.finger_geoms = []
-        for group in hand.entry['finger_groups']:
-            bodies = {hand.model.body(name).id for name in group['body_names']}
-            self.finger_geoms.append([str(gid) for gid in hand.geom_ids if hand.model.geom_bodyid[gid] in bodies])
+        self.pad_contact = PadContactFit(hand, geometry)
 
     def surfaces(self, object_from_hand):
         return {gid: transform_points(points, object_from_hand @ self.hand.geom_pose(int(gid)))
@@ -87,7 +85,7 @@ class DexeeFit:
     def frame(self, i, guide, previous, dt, max_iterations):
         hand, geometry = self.hand, self.geometry
         target_tips = geometry['joints_cv'][i, TIP_INDICES]
-        finger_targets = contact_targets(geometry, i, hand.entry['human_fingers'])
+        regions = self.pad_contact.regions(contact_targets(geometry, i, hand.entry['human_fingers']))
         object_from_camera = np.linalg.inv(geometry['object_pose_cv'][i])
 
         def translated_root(x):
@@ -105,16 +103,14 @@ class DexeeFit:
             # Preserve registration of the three-tip centroid even if curling
             # requires the mount to translate away from the neutral guide.
             cost += .1 * np.sum((tip_error.mean(axis=0) / .01)**2)
-            surfaces = self.surfaces(object_from_camera @ root)
+            object_from_hand = object_from_camera @ root
+            surfaces = self.surfaces(object_from_hand)
             distances = sample_collision_grid(np.concatenate(list(surfaces.values())), self.field,
                                               geometry['grid_origin'], geometry['grid_step'])
             depth = np.maximum(.0007 - distances, 0) / .003
             count = min(32, len(depth))
             cost += 50 * np.mean(np.partition(depth, -count)[-count:]**2)
-            for f, target in finger_targets.items():
-                surface = np.concatenate([surfaces[gid] for gid in self.finger_geoms[f]])
-                squared_gap = cdist(target, surface, 'sqeuclidean').min(axis=1)
-                cost += .3 * squared_gap.mean() / .005**2
+            cost += self.pad_contact.loss(object_from_hand, regions)
             cost += .2 * np.mean((x[:-3] - previous[:-3])**2)
             if dt is not None:
                 # Penalize changes in the residual, independently of the
@@ -174,6 +170,9 @@ def run(args):
     output = args.output
     with np.load(output / 'geometry.npz', allow_pickle=False) as archive:
         geometry = {key: archive[key] for key in GEOMETRY_KEYS}
+        for key in ('object_vertices', 'object_faces'):
+            if key in archive:
+                geometry[key] = archive[key]
     ids, joints, object_poses = (geometry[key] for key in ('source_frame_ids', 'joints_cv', 'object_pose_cv'))
     if ids.ndim != 1 or not ids.size or ids.dtype.kind not in 'iu':
         raise ValueError('Expected nonempty integer source frame IDs')
@@ -257,13 +256,14 @@ def run(args):
                         fitted_mount_cv_m=mounts, fitted_tips_cv_m=fitted_tips,
                         fitted_knuckles_cv_m=fitted_knuckles, self_collision_pairs=pair_names,
                         self_distance_capped_m=joint_gaps, native_cross_finger_penetration_m=joint_penetrations,
-                        smoothing_fraction=smoothing_fraction)
+                        smoothing_fraction=smoothing_fraction, contact_objective=CONTACT_OBJECTIVE)
     report = dict(hand=HAND, fingers=hand.entry['finger_count'], frames=len(ids), joint_positions=hand.model.nq,
                   native_controls=hand.model.nu, human_finger_mapping=hand.entry['human_fingers'],
                   solver_converged_frames=int(np.sum(converged)), smoothing_sigma_frames=args.sigma,
                   max_sampled_penetration_after_smoothing_mm=float(np.max(penetration) * 1000),
                   mean_fitted_tip_error_mm=float(np.linalg.norm(fitted_tips - human_tips, axis=2).mean() * 1000),
                   wrist_guide=args.wrist_guide, fit_version=FIT_VERSION, wrist_metrics=metrics, self_collision=collision_report,
+                  contact_objective=dict(solver.pad_contact.settings, name=CONTACT_OBJECTIVE),
                   motion=trajectory_motion(camera, roots, qpos, native_tips, ids, fps),
                   command_slew_rad_s=solver.slew_rates.tolist(),
                   knuckle_landmarks={'robot': ['F1/finger_knuckle', 'F2/finger_knuckle'], 'MANO': [5, 9]})
