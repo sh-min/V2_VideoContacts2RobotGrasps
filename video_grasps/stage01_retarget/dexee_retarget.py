@@ -1,5 +1,6 @@
 """Fit the native DexEE fingers while guiding the filmed wrist from MANO landmarks."""
 import argparse
+from functools import lru_cache
 import json
 from pathlib import Path
 
@@ -14,10 +15,17 @@ from grasp_retargeting.native_hands import NativeHand
 from .audit import world_up_in_camera, wrist_metrics
 from .motion import command_bounds, control_slew_rates
 from .motion_audit import trajectory_motion
+from .safe_trajectory import safe_filtered_controls
+from .self_collision import FingerSelfCollision
 from .wrist import FIT_VERSION, PALM_GUIDE, WRIST_GUIDES, palm_wrist_pose
 
 
 HAND = 'shadow_dexee'
+# The larger query horizon keeps the signed constraint informative on both
+# sides of the required clearance. Distances beyond this horizon are capped.
+FINGER_CLEARANCE_M = .001
+COLLISION_HORIZON_M = .002
+DISTANCE_EPS_M = 1e-8
 TIP_INDICES = [4, 8, 12]  # Native F0/F1/F2 correspond to MANO thumb/index/middle.
 GEOMETRY_KEYS = ('source_frame_ids', 'joints_cv', 'contact_mask', 'finger_labels',
                  'contact_points_object', 'collision_field', 'grid_origin', 'grid_step',
@@ -44,6 +52,10 @@ class DexeeFit:
         self.mount_id = hand.model.site('attachment_site').id
         self.knuckle_ids = [hand.model.body(f'F{f}/finger_knuckle').id for f in range(3)]
         self.slew_rates = control_slew_rates(hand)
+        self.collision = FingerSelfCollision(hand, clearance_m=COLLISION_HORIZON_M)
+        # Group 5 holds translucent debugging envelopes. Only group 0 is the
+        # authored DexEE exterior (for fitting surfaces and the movie cache).
+        hand.geom_ids = [gid for gid in hand.geom_ids if hand.model.geom_group[gid] == 0]
         neutral = np.clip(hand.entry['neutral_ctrl'], *hand.control_bounds.T)
         hand.set_qpos(hand.controls_to_qpos(neutral))
         self.reference_tips = hand.tips().copy()
@@ -65,6 +77,12 @@ class DexeeFit:
         # Both the rotation and its translation anchor must be independent of
         # IK trial controls. Otherwise flexing a finger also moves its wrist.
         return palm_wrist_pose(self.reference_tips, self.reference_mount, self.reference_knuckles, joints)
+
+    def safe_command(self, controls):
+        self.hand.set_qpos(self.hand.controls_to_qpos(controls))
+        distances = self.collision.distances()
+        return bool(np.all(distances >= FINGER_CLEARANCE_M - DISTANCE_EPS_M)
+                    and not np.any(self.collision.native_penetrations() > 0))
 
     def frame(self, i, guide, previous, dt, max_iterations):
         hand, geometry = self.hand, self.geometry
@@ -105,18 +123,51 @@ class DexeeFit:
                 cost += np.sum((.01 * (x[-3:] - previous[-3:]) / step_scale_m)**2)
             return float(cost)
 
-        start_loss = loss(previous)
-        if not np.isfinite(start_loss):
-            raise ValueError(f'Invalid geometry at source frame {geometry["source_frame_ids"][i]}')
         if dt is None:  # The first observed pose has no preceding command.
-            bounds = [(-1., 1.)] * len(hand.centre)
+            bounds = np.tile([-1., 1.], (len(hand.centre), 1))
         else:
-            bounds = list(command_bounds(previous[:-3], hand.half, self.slew_rates, dt))
-        fit = minimize(loss, previous.copy(), method='L-BFGS-B', bounds=bounds + [(None, None)] * 3,
-                       options={'maxiter': max_iterations, 'eps': 1e-5, 'ftol': 1e-7})
-        accepted = np.isfinite(fit.fun) and fit.fun <= start_loss and np.isfinite(fit.x).all()
-        chosen = fit.x if accepted else previous
-        return chosen.copy(), translated_root(chosen), bool(accepted and fit.success)
+            bounds = command_bounds(previous[:-3], hand.half, self.slew_rates, dt)
+
+        @lru_cache(maxsize=128)
+        def distances_at(normalized):
+            controls = hand.centre + hand.half * normalized
+            hand.set_qpos(hand.controls_to_qpos(controls))
+            return self.collision.distances().copy()
+
+        def separation(x):
+            # SLSQP works on a millimetre scale; the geometry uses metres.
+            return 1000 * (distances_at(tuple(x[:-3])) - FINGER_CLEARANCE_M)
+
+        best = previous.copy()
+        best_loss = loss(previous)
+        if not np.isfinite(best_loss):
+            raise ValueError(f'Invalid geometry at source frame {geometry["source_frame_ids"][i]}')
+        if not self.safe_command(hand.centre + hand.half * previous[:-3]):
+            raise ValueError(f'Infeasible initial finger posture at source frame {geometry["source_frame_ids"][i]}')
+
+        def retain(x, score=None):
+            nonlocal best, best_loss
+            if (not np.isfinite(x).all() or np.any(x[:-3] < bounds[:, 0])
+                    or np.any(x[:-3] > bounds[:, 1])
+                    or not np.all(separation(x) >= -1000 * DISTANCE_EPS_M)):
+                return False
+            score = loss(x) if score is None else score
+            if np.isfinite(score) and score < best_loss:
+                if not self.safe_command(hand.centre + hand.half * x[:-3]):
+                    return False
+                best, best_loss = x.copy(), score
+            return True
+
+        fit = minimize(loss, previous.copy(), method='SLSQP',
+                       bounds=list(bounds) + [(None, None)] * 3,
+                       constraints=[{'type': 'ineq', 'fun': separation}],
+                       callback=retain, options={'maxiter': max_iterations, 'eps': 1e-5, 'ftol': 1e-7})
+        if not retain(fit.x, fit.fun) and np.isfinite(fit.x).all():
+            # An iteration-limited solve can end just inside a collider. Test
+            # intermediate poses directly, keeping the feasible improvement.
+            for fraction in (.5, .25, .125, .0625, .03125):
+                retain(previous + fraction * (fit.x - previous))
+        return best, translated_root(best), bool(fit.success and np.array_equal(best, fit.x))
 
 
 def run(args):
@@ -158,12 +209,21 @@ def run(args):
             print(f'DexEE {args.wrist_guide} wrist fit {i+1}/{len(ids)}', flush=True)
 
     raw_controls, raw_roots = np.asarray(raw_controls), np.asarray(raw_roots)
-    controls, root_world, _ = filter_trajectory(raw_controls, raw_roots, camera, args.sigma)
+    filtered, root_world, _ = filter_trajectory(raw_controls, raw_roots, camera, args.sigma)
+    controls, smoothing_fraction = safe_filtered_controls(
+        raw_controls, filtered, hand.control_bounds, solver.slew_rates, steps / fps, solver.safe_command)
     roots = camera @ root_world
     qpos = np.array([hand.controls_to_qpos(control) for control in controls])
     penetration, mounts, native_tips, fitted_tips, fitted_knuckles = [], [], [], [], []
+    joint_gaps, joint_penetrations = [], []
     for i, posture in enumerate(qpos):
         hand.set_qpos(posture)
+        gaps = solver.collision.distances()
+        depths = solver.collision.native_penetrations()
+        if not np.all(gaps >= FINGER_CLEARANCE_M - DISTANCE_EPS_M) or not np.all(depths == 0):
+            raise RuntimeError(f'Cross-finger collision guard failed at source frame {ids[i]}')
+        joint_gaps.append(gaps.copy())
+        joint_penetrations.append(depths.copy())
         mounts.append(transform_points(hand.data.site_xpos[[solver.mount_id]], roots[i])[0])
         fitted_knuckles.append(transform_points(hand.data.xpos[solver.knuckle_ids], roots[i]))
         native_tips.append(hand.tips())
@@ -177,8 +237,16 @@ def run(args):
                             object_poses[:, :3, 3], up_cv=up, intrinsics=geometry['K'], frame_ids=ids,
                             human_knuckle_centers_cv=joints[:, [5, 9]].mean(axis=1),
                             robot_knuckle_centers_cv=fitted_knuckles[:, 1:].mean(axis=1))
+    joint_gaps, joint_penetrations = np.array(joint_gaps), np.array(joint_penetrations)
+    pair_names = solver.collision.pair_names
+    collision_report = dict(clearance_mm=FINGER_CLEARANCE_M * 1000, distance_cap_mm=COLLISION_HORIZON_M * 1000,
+                            verified_frames=len(ids), final_violating_frames=0,
+                            max_native_penetration_mm=float(joint_penetrations.max() * 1000),
+                            min_capped_distance_mm_by_pair=dict(zip(pair_names, (joint_gaps.min(axis=0) * 1000).tolist())),
+                            adjusted_smoothing_frames=int(np.count_nonzero(smoothing_fraction < 1)),
+                            unchanged_raw_command_transitions=int(np.all(np.diff(raw_controls, axis=0) == 0, axis=1).sum()))
     hand.save_render_cache(output, qpos)
-    np.savez_compressed(output / 'trajectory.npz', qpos=qpos.astype(np.float32), controls=controls,
+    np.savez_compressed(output / 'trajectory.npz', qpos=qpos, controls=controls,
                         root_pose_cv=roots, joint_names=hand.joint_names, control_names=hand.control_names,
                         source_frame_ids=ids, valid=np.ones(len(qpos), bool), embodiment=HAND, side='right',
                         source_revision=hand.entry['source']['revision'], fps=geometry['fps'],
@@ -187,13 +255,15 @@ def run(args):
                         native_control_bounds=hand.control_bounds, smoothing_sigma_frames=args.sigma,
                         wrist_guide=args.wrist_guide, fit_version=FIT_VERSION, native_command_slew_rad_s=solver.slew_rates,
                         fitted_mount_cv_m=mounts, fitted_tips_cv_m=fitted_tips,
-                        fitted_knuckles_cv_m=fitted_knuckles)
+                        fitted_knuckles_cv_m=fitted_knuckles, self_collision_pairs=pair_names,
+                        self_distance_capped_m=joint_gaps, native_cross_finger_penetration_m=joint_penetrations,
+                        smoothing_fraction=smoothing_fraction)
     report = dict(hand=HAND, fingers=hand.entry['finger_count'], frames=len(ids), joint_positions=hand.model.nq,
                   native_controls=hand.model.nu, human_finger_mapping=hand.entry['human_fingers'],
                   solver_converged_frames=int(np.sum(converged)), smoothing_sigma_frames=args.sigma,
                   max_sampled_penetration_after_smoothing_mm=float(np.max(penetration) * 1000),
                   mean_fitted_tip_error_mm=float(np.linalg.norm(fitted_tips - human_tips, axis=2).mean() * 1000),
-                  wrist_guide=args.wrist_guide, fit_version=FIT_VERSION, wrist_metrics=metrics,
+                  wrist_guide=args.wrist_guide, fit_version=FIT_VERSION, wrist_metrics=metrics, self_collision=collision_report,
                   motion=trajectory_motion(camera, roots, qpos, native_tips, ids, fps),
                   command_slew_rad_s=solver.slew_rates.tolist(),
                   knuckle_landmarks={'robot': ['F1/finger_knuckle', 'F2/finger_knuckle'], 'MANO': [5, 9]})

@@ -44,6 +44,14 @@ python -m video_grasps.stage03_surface_targets --run "$RUN" --dots "$RUN/fingert
 
 첫 프레임은 영상 시작 자세에 맞춘다. 그 다음부터 손가락별 명령은 DexEE 모델의 PID 목표 변화율(`slewmax`)과 실제 프레임 간격을 따른다. 손을 굽혀도 접촉점에 닿을 수 있도록 손목 위치 보정은 이전 프레임에서 이어서 구한다.
 
+DexEE는 서로 다른 손가락의 충돌 형상과 영상에 그리는 각 부품의 볼록 껍질 사이에 **1 mm 간격**을 두고 관절 자세를 맞춘다. 이 값은 손가락과 물체 사이의 허용 간격과 독립적이다. 시간 평활화가 간격이나 액추에이터 속도 조건을 위반하면 검사를 통과하는 원래 자세 쪽으로 조정한다. `native_retarget_report.json`의 `self_collision`에 저장 프레임의 최소 간격과 관통 깊이를 기록한다. 거리 조회는 2 mm에서 잘리므로 `min_capped_distance_mm_by_pair`의 2는 ‘2 mm 이상’을 뜻한다.
+
+저장된 자세에서 실제 외형 메시의 삼각형 교차도 별도로 검사할 수 있다. Coal이 설치된 영상용 Python에서 아래 명령을 실행한다. `intersecting_frames`는 서로 다른 손가락의 외형이 교차한 원본 프레임 수다. 이 수치는 저장된 각 영상 프레임의 관절 자세를 기준으로 한다.
+
+```bash
+"$CGR_IMAGE_PYTHON" -B video_grasps/stage01_retarget/visual_collision.py --run "$NEW" --output "$NEW/visual_self_collision.json"
+```
+
 기존 변환 폴더에 `geometry.npz`와 `geometry_report.json`이 있으면 측정한 사람 관절과 물체 기하를 재사용할 수 있다. `OLD`는 기존 변환 폴더, `NEW`는 새 출력 폴더다. 아래 예시에서 `BASELINE`은 **원본 프레임 0부터** 시작하는 기존 합성 영상이다. 기존 영상이 원본의 일부만 담고 있으면 `--baseline`을 생략한다. 측정 자료를 옮겼다면 `--processed`와 `--camera-calibration`으로 경로를 지정한다.
 
 ```bash

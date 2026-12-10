@@ -17,6 +17,39 @@ from video_grasps.stage02_fingertips.pads import fingertip_trajectory
 
 
 class DexeeWorkerTests(unittest.TestCase):
+    def test_optimizer_cannot_accept_a_better_scoring_intersecting_pose(self):
+        hand = dexee_retarget.HAND
+        if not (model_dir() / source_entries()[hand]['source']['model_file']).is_file():
+            self.skipTest('Pinned DexEE model is required')
+        native = dexee_retarget.NativeHand(hand)
+        neutral = np.asarray(native.entry['neutral_ctrl'])
+        native.set_qpos(native.controls_to_qpos(neutral))
+        joints = np.zeros((1, 21, 3))
+        joints[0, dexee_retarget.TIP_INDICES] = native.tips()
+        geometry = dict(joints_cv=joints, object_pose_cv=np.eye(4)[None],
+                        source_frame_ids=np.array([100]), collision_field=np.ones((4, 4, 4)),
+                        grid_origin=np.full(3, -.1), grid_step=.1,
+                        contact_mask=np.zeros((1, 3), bool), finger_labels=np.arange(3))
+        solver = dexee_retarget.DexeeFit(native, geometry)
+        start = np.r_[(neutral-native.centre)/native.half, np.zeros(3)]
+        colliding = neutral.copy()
+        colliding[[0, 4]] = -.8
+        colliding[[1, 5]] = .7
+        unsafe = np.r_[(colliding-native.centre)/native.half, np.zeros(3)]
+
+        def return_colliding_pose(loss, x, **kwargs):
+            separation = kwargs['constraints'][0]['fun']
+            self.assertTrue((separation(start) > 0).all())
+            self.assertLess(separation(unsafe).min(), -5.)  # signed constraint in mm
+            kwargs['callback'](unsafe)
+            return SimpleNamespace(x=unsafe, fun=-1., success=True)
+
+        with patch.object(dexee_retarget, 'minimize', side_effect=return_colliding_pose):
+            accepted, _, converged = solver.frame(0, np.eye(4), start, None, 1)
+        self.assertFalse(converged)
+        self.assertFalse(np.array_equal(accepted, unsafe))
+        self.assertTrue(solver.safe_command(native.centre + native.half * accepted[:-3]))
+
     def test_corrected_pose_reaches_native_render_and_stage_two(self):
         hand = dexee_retarget.HAND
         if not (model_dir() / source_entries()[hand]['source']['model_file']).is_file():
@@ -70,6 +103,8 @@ class DexeeWorkerTests(unittest.TestCase):
             with np.load(output / 'trajectory.npz') as result:
                 self.assertEqual(str(result['wrist_guide']), 'human-palm')
                 self.assertEqual(len(starts), 2)
+                self.assertTrue(np.all(result['self_distance_capped_m'] >= .001 - 1e-8))
+                np.testing.assert_array_equal(result['native_cross_finger_penetration_m'], np.zeros((2, 3)))
                 self.assertEqual(result['fit_version'], dexee_retarget.FIT_VERSION)
                 delta = np.abs(np.diff(result['unsmoothed_controls'], axis=0))[0]
                 self.assertGreater(delta.max(), .05)
@@ -79,6 +114,9 @@ class DexeeWorkerTests(unittest.TestCase):
                 cache.set_frame_index(0)
                 self.assertGreater(len(cache.fk(result['qpos'][0])), 0)
                 self.assertLess(result['fitted_mount_cv_m'][0, 1], result['fitted_tips_cv_m'][0, :, 1].mean())
+            with np.load(output / 'native_render.npz') as saved:
+                native = dexee_retarget.NativeHand(hand)
+                self.assertTrue((native.model.geom_group[saved['geom_ids']] == 0).all())
             self.assertEqual(fingertip_trajectory(output)['pad_centers_object_m'].shape, (2, 3, 3))
             audit = json.loads((output / 'native_retarget_report.json').read_text())['wrist_metrics']
             self.assertEqual(audit['reference_inverted_frames'], 0)
