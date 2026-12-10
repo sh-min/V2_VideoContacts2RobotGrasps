@@ -40,7 +40,9 @@ python -m video_grasps.stage03_surface_targets --run "$RUN" --dots "$RUN/fingert
 
 ### DexEE 합성 영상의 손목 방향
 
-3지 DexEE는 원본 사람 손에서 엄지·검지·중지의 손끝 중심, 손목, 검지·중지의 손가락 뿌리를 읽는다. 손목에서 손끝으로 향하는 방향과 손가락 뿌리에서 손끝으로 향하는 방향에 같은 각도 가중치를 준다. 로봇도 실제 관절 자세에서 같은 두 방향을 계산해 손 전체를 회전시키고, 두 손가락 뿌리의 좌우 순서로 손의 비틀림을 정한다. 따라서 원본 시연과 카메라 시점에 따라 화면에 나타나는 방향이 달라진다.
+3지 DexEE는 원본 사람 손에서 엄지·검지·중지의 손끝 중심, 손목, 검지·중지의 손가락 뿌리를 읽는다. 손목에서 손끝으로 향하는 방향과 손가락 뿌리에서 손끝으로 향하는 방향에 같은 각도 가중치를 준다. 로봇에서는 중립 자세의 손끝·손가락 뿌리·장착부를 기준으로 같은 두 방향을 계산한다. 각 영상 프레임에서 사람 관절로 손목 방향을 먼저 정하고, 그 방향을 유지하며 로봇 손가락과 손목 위치를 맞춘다. 손가락 뿌리의 좌우 순서로 손의 비틀림을 정한다. 따라서 원본 시연과 카메라 시점에 따라 화면에 나타나는 방향이 달라진다.
+
+첫 프레임은 영상 시작 자세에 맞춘다. 그 다음부터 손가락별 명령은 DexEE 모델의 PID 목표 변화율(`slewmax`)과 실제 프레임 간격을 따른다. 손을 굽혀도 접촉점에 닿을 수 있도록 손목 위치 보정은 이전 프레임에서 이어서 구한다.
 
 기존 변환 폴더에 `geometry.npz`와 `geometry_report.json`이 있으면 측정한 사람 관절과 물체 기하를 재사용할 수 있다. `OLD`는 기존 변환 폴더, `NEW`는 새 출력 폴더다. 아래 예시에서 `BASELINE`은 **원본 프레임 0부터** 시작하는 기존 합성 영상이다. 기존 영상이 원본의 일부만 담고 있으면 `--baseline`을 생략한다. 측정 자료를 옮겼다면 `--processed`와 `--camera-calibration`으로 경로를 지정한다.
 
@@ -48,7 +50,7 @@ python -m video_grasps.stage03_surface_targets --run "$RUN" --dots "$RUN/fingert
 python -m video_grasps.stage01_retarget refit --source "$OLD" --output "$NEW" --render --baseline "$BASELINE"
 ```
 
-수정된 합성은 `mesh_depth.mp4`에, 원본·기존·수정본 비교는 `comparison.mp4`에 저장된다. `native_retarget_report.json`의 `wrist_metrics`에는 최종 관절 자세에서 측정한 손목 각도와 손가락 뿌리의 화면상 위치가 담긴다. `robot_knuckles_minus_tips_v_px`가 음수면 검지·중지에 대응하는 두 로봇 손가락 뿌리의 중점이 세 손끝 중심보다 화면 위에 있다. 이후 Stage 2와 3을 실행할 때는 `RUN="$NEW"`로 지정해 바뀐 손 자세에서 접촉점을 다시 구한다.
+수정된 합성은 `mesh_depth.mp4`에, 원본·기존·수정본 비교는 `comparison.mp4`에 저장된다. `native_retarget_report.json`의 `wrist_metrics`에는 최종 관절 자세에서 측정한 손목 각도와 손가락 뿌리의 화면상 위치가 담긴다. `robot_knuckles_minus_tips_v_px`가 음수면 검지·중지에 대응하는 두 로봇 손가락 뿌리의 중점이 세 손끝 중심보다 화면 위에 있다. 같은 보고서의 `motion`에는 카메라 움직임을 제외한 손목 회전(°), 프레임마다 가장 크게 변한 관절각(°), 손목 좌표계에서 측정한 각 손끝 이동량(mm)의 95백분위와 최댓값이 기록된다. `mean_fitted_tip_error_mm`로 사람의 세 손끝과 로봇이 맞춘 손끝 사이의 평균 거리도 확인할 수 있다. 이후 Stage 2와 3을 실행할 때는 `RUN="$NEW"`로 지정해 바뀐 손 자세에서 접촉점을 다시 구한다.
 
 Stage 2는 `pad_centers_object_m`와 `pad_normals_object`를 `(프레임, 손가락, 3)` 배열로 저장한다. Stage 3은 프레임 하나에서 패드 안쪽을 향하는 로봇 표면 샘플을 원래 물체 삼각형에 대응시킨다. `--fingers F0 F2`처럼 활성 손가락을 지정할 수 있다. 로봇 표면 샘플과 물체 삼각형 사이에 허용하는 최대 거리는 기본 2 mm이며 `--max-gap-mm`으로 조정할 수 있다. 한 손가락이라도 조건을 만족하지 않으면 그 이름을 반환하며, 다른 프레임의 점으로 채우지 않는다. `gap_m`과 `robot_point_object`로 각 대응의 근거를 확인할 수 있다.
 

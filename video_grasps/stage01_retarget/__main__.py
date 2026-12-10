@@ -13,7 +13,7 @@ from grasp_retargeting import cli as upstream
 from grasp_retargeting.native_hands import source_entries
 
 from video_grasps.files import digest
-from .wrist import PALM_GUIDE
+from .wrist import FIT_VERSION, PALM_GUIDE
 
 
 DEXEE = 'shadow_dexee'
@@ -52,7 +52,7 @@ def parser():
 
 def wrist_config(args):
     calibration = args.world_up_file.expanduser().resolve() if args.world_up_file else None
-    return {'version': 1, 'mode': PALM_GUIDE, 'world_up_file': str(calibration) if calibration else None,
+    return {'version': FIT_VERSION, 'mode': PALM_GUIDE, 'world_up_file': str(calibration) if calibration else None,
             'world_up_sha256': digest(calibration) if calibration else None}
 
 
