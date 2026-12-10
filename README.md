@@ -89,6 +89,17 @@ python -m video_grasps.stage03_surface_targets.compare_pads --baseline "$OLD_FIT
 python -m video_grasps.stage01_retarget.compare_shape --baseline "$OLD_FIT" --candidate "$NEW" --inspect-frame 43 --output "$NEW/shape_comparison.json"
 ```
 
+HaCO를 사용한 비교에서는 원본 MANO 오른손 정점 778개의 프레임별 확률을 `haco_reference.npz`로 제공한다. 측정 자료와 같은 `source_frame_ids`와 `geometry_sha256`, `probabilities` 배열이 필요하다. 확률 기준은 `min_probability`, 선택 필터는 `contact_mask`로 지정할 수 있다. 선택된 정점을 측정한 물체 메시의 삼각형에 연결하고, 카메라 광선에서 앞면과 가려진 면을 식별한다. 자세 비용은 로봇 패드가 지정된 영역 가까이에서 표면의 바깥쪽에 머물고 그 면을 마주 보도록 유도한다. 손목은 시연 가이드 주변에서 로컬 회전 벡터 성분당 최대 12°까지 조정할 수 있다.
+
+```bash
+python -m video_grasps.stage01_retarget refit --source "$OLD" --output "$NEW" --render \
+  --baseline "$BASELINE" --haco-reference "$HACO"
+python -m video_grasps.stage01_retarget.haco_audit --run "$OLD_FIT" \
+  --reference "$NEW/haco_reference.npz" --output "$NEW/haco_baseline_audit.json"
+```
+
+`haco_contact_audit.json`에는 접촉 목표의 삼각형과 가림 분류가 기록된다. 패드 표본이 물체 표면 2 mm 이내, 지정 영역 5 mm 이내에 있고 방향과 가림 판정도 맞으면 대응을 기록한다. `digit_summary`의 손가락별 도달 수와 `simultaneous_witness_frames`를 같은 기준으로 검사한 기존 결과와 비교할 수 있다.
+
 ## 접근 정책과 인양 검증
 
 [접근 정책](video_grasps/stage04_approach/policy.py)은 손목·액추에이터 출력을 내고, 각 손가락에 같은 신경망을 적용해 벌림 조정값을 낸다. 입력 끝에는 원래 손가락 순서대로 목표까지의 변위, 참조와 목표의 차이, 제어 목표까지의 변위, 닫힘 정도가 들어간다. 변위는 물체 반경으로 정규화한다. `project_approach`는 원하는 dot들을 하나의 손목과 관절 구성으로 함께 맞추고, 도달한 좌표와 잔여 오차를 돌려준다. 관절 범위와 속도는 이 단계에서, 물체·테이블과의 실제 접촉은 물리 장면에서 확인한다.

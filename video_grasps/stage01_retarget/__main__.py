@@ -13,13 +13,14 @@ from grasp_retargeting import cli as upstream
 from grasp_retargeting.native_hands import source_entries
 
 from video_grasps.files import digest
-from .wrist import FIT_VERSION, PALM_GUIDE
+from .wrist import FIT_VERSION, HACO_FIT_VERSION, PALM_GUIDE
 
 
 DEXEE = 'shadow_dexee'
 WORKER = 'video_grasps.stage01_retarget.dexee_retarget'
 GEOMETRY = ('geometry.npz', 'geometry_report.json')
 POSE = 'initial_object_pose_world.npy'
+HACO_REFERENCE = 'haco_reference.npz'
 
 
 def wrist_options(parser):
@@ -45,6 +46,7 @@ def parser():
     refit.add_argument('--processed', type=Path, help='Relocated prepared clip (default: geometry report)')
     refit.add_argument('--camera-calibration', type=Path, help='Relocated copy of the source camera calibration')
     refit.add_argument('--baseline', type=Path, help='Optional comparison video aligned to source frame zero')
+    refit.add_argument('--haco-reference', type=Path, help='Right-MANO HaCO probabilities aligned to the measured source clip')
     refit.add_argument('--plan', action='store_true', help='Show inputs and commands without writing')
     wrist_options(refit)
     return cli
@@ -52,7 +54,8 @@ def parser():
 
 def wrist_config(args):
     calibration = args.world_up_file.expanduser().resolve() if args.world_up_file else None
-    return {'version': FIT_VERSION, 'mode': PALM_GUIDE, 'world_up_file': str(calibration) if calibration else None,
+    version = HACO_FIT_VERSION if getattr(args, 'haco_reference', None) else FIT_VERSION
+    return {'version': version, 'mode': PALM_GUIDE, 'world_up_file': str(calibration) if calibration else None,
             'world_up_sha256': digest(calibration) if calibration else None}
 
 
@@ -157,6 +160,15 @@ def refit(args, guide):
         if not np.allclose(camera['K'], geometry['K']) or list(geometry['image_size']) != [camera['width'], camera['height']]:
             raise ValueError('Clip intrinsics differ from the cached geometry')
     baseline = args.baseline.expanduser().resolve() if args.baseline else None
+    haco_path = args.haco_reference.expanduser().resolve() if args.haco_reference else None
+    haco_hash = None
+    if haco_path is not None:
+        print(f'HaCO source: {haco_path}', flush=True)
+        if haco_path.is_file() or not args.plan:
+            from .haco_audit import load_haco_reference
+
+            haco_hash = digest(haco_path)
+            load_haco_reference(haco_path, source / 'geometry.npz', ids)
     if args.render:
         for path in (clip / 'video_L.mp4', clip / 'inpaint_processor/background.mkv', clip / 'interaction_objects/object_mask.npy', baseline):
             if path is not None and not path.is_file():
@@ -164,6 +176,8 @@ def refit(args, guide):
     steps = [('retarget', [os.environ.get('CGR_NATIVE_PYTHON', sys.executable), '-u', '-m', WORKER,
                            '--hand', args.hand, '--output', str(output), '--sigma', str(args.sigma),
                            '--max-iterations', str(args.max_iterations), *solver_args(guide)])]
+    if haco_path is not None:
+        steps[0][1].extend(['--haco-reference', str(output / HACO_REFERENCE)])
     if args.render:
         cmd = [os.environ.get('CGR_IMAGE_PYTHON', sys.executable), '-u', '-m', 'grasp_retargeting.mesh_preview',
                '--processed', str(clip), '--output', str(output), '--native-hand', args.hand]
@@ -183,6 +197,11 @@ def refit(args, guide):
                     'camera_calibration': str(calib), 'camera_calibration_sha256': digest(calib),
                     'start_frame': int(ids[0]), 'frames': int(ids.size), 'sigma': args.sigma,
                     'max_iterations': args.max_iterations, 'baseline': str(baseline) if baseline else None}
+        if haco_path is not None:
+            shutil.copyfile(haco_path, output / HACO_REFERENCE)
+            if digest(output / HACO_REFERENCE) != haco_hash:
+                raise ValueError('HaCO reference changed while preparing the refit')
+            manifest['haco_reference'] = {'source': str(haco_path), 'sha256': haco_hash, 'file': HACO_REFERENCE}
         shutil.copyfile(source / 'geometry.npz', output / 'geometry.npz')
         if digest(output / 'geometry.npz') != manifest['source_geometry_sha256']['geometry.npz']:
             raise ValueError('Source geometry changed while preparing the refit')

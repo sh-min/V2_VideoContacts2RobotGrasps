@@ -4,6 +4,7 @@ import numpy as np
 
 
 FIT_VERSION = 5
+HACO_FIT_VERSION = 6
 PALM_GUIDE = "human-palm"
 WRIST_GUIDES = (PALM_GUIDE,)
 

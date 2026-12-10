@@ -15,6 +15,8 @@ TANGENT_SCALE_M = .005
 N_PATCH_SAMPLES = 64
 PATCH_FRACTION = .05
 PAD_WEIGHT = .3
+CONTACT_SIDE_SLACK_M = .0005
+CONTACT_SIDE_SCALE_M = .002
 
 
 @dataclass(frozen=True)
@@ -89,7 +91,7 @@ def _sample_patch(hand, binding, slot):
     return candidates[selected]
 
 
-def _region_loss(patch, axis, region):
+def _region_loss(patch, axis, region, *, surface_side=False):
     """Charge separation along the surface normal even inside the tangential deadband."""
     delta = patch[:, None, :] - region.points
     squared_dist = np.einsum('ijk,ijk->ij', delta, delta)
@@ -99,6 +101,12 @@ def _region_loss(patch, axis, region):
     # Opposing outward normals are aligned in the physical contact configuration.
     angle_error = 1 + np.clip(region.normals @ axis, -1., 1.)
     cost = (axial / NORMAL_SCALE_M) ** 2 + (tangent_error / TANGENT_SCALE_M) ** 2 + angle_error ** 2
+    if surface_side:
+        # Retreat onto the exterior of the assigned face. A patch on the
+        # opposite side of this tangent plane now pays a larger cost.
+        wrong_side = np.maximum(-axial - CONTACT_SIDE_SLACK_M, 0.) / CONTACT_SIDE_SCALE_M
+        misaligned = np.maximum(angle_error - .7, 0.)
+        cost += wrong_side**2 + 4 * misaligned**2
     unknown = ~np.any(region.normals, axis=1)
     if unknown.any():
         # Without a supported object normal there is no defensible tangent plane.
@@ -140,7 +148,7 @@ class PadContactFit:
         return {f: ContactRegion.from_reference(points, self.planes, self.surface)
                 for f, points in finger_targets.items()}
 
-    def loss(self, object_from_hand, regions):
+    def loss(self, object_from_hand, regions, *, surface_side=False):
         cost = 0.
         for finger, region in regions.items():
             body = self.binding.body_ids[finger]
@@ -148,5 +156,5 @@ class PadContactFit:
             origin = object_from_hand[:3, :3] @ self.hand.data.xpos[body] + object_from_hand[:3, 3]
             patch = self.patches[finger] @ rotation.T + origin
             axis = rotation @ self.binding.normals_body[finger]
-            cost += _region_loss(patch, axis, region)
+            cost += _region_loss(patch, axis, region, surface_side=surface_side)
         return cost
