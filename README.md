@@ -44,6 +44,8 @@ python -m video_grasps.stage03_surface_targets --run "$RUN" --dots "$RUN/fingert
 
 첫 프레임은 영상 시작 자세에 맞춘다. 그 다음부터 손가락별 명령은 DexEE 모델의 PID 목표 변화율(`slewmax`)과 실제 프레임 간격을 따른다. 손을 굽혀도 접촉점에 닿을 수 있도록 손목 위치 보정은 이전 프레임에서 이어서 구한다.
 
+접근 중에는 엄지·검지·중지 각각의 연속된 세 마디가 이루는 두 각도도 맞춘다. 사람과 로봇의 마디 길이가 달라도 비교할 수 있게 3D 각도를 사용한다. DexEE 쪽은 관절축으로 굽힘 방향을 구하고, 사람 쪽은 MANO 관절에서 굽힘의 크기를 추정한다. 10°까지의 차이는 허용한다. 각 손가락의 가중치는 원본 시연에서 그 손가락 표면과 물체 사이의 거리로 정한다. 접촉 판정 거리부터 사람 손가락 길이의 절반만큼 떨어진 구간에서 0에서 1까지 부드럽게 커진다. 손가락별 접촉 표시가 있는 동안 굽힘 비용은 0이고, 손을 떼면 다시 거리에 따라 적용된다. `trajectory.npz`의 `shape_reference_weights`에서 프레임별 가중치를 확인할 수 있다.
+
 접촉이 표시된 프레임에서는 각 손가락의 **끝마디 안쪽 센서 패드**가 시연의 물체 접촉 영역에 가까워지도록 관절을 맞춘다. Stage 2와 같은 패드 중심과 안쪽 방향을 사용하고, 센서 메시에서 안쪽을 향하는 표면을 여러 점으로 샘플링한다. 물체 표면 방향을 구할 수 있으면 패드가 그 면을 마주보도록 하며, 표면을 따른 3 mm 이내의 위치 차이는 허용한다. 표면에 수직인 간격에는 계속 비용을 준다. 손가락 전체 표면은 물체 관통 검사에 쓴다. 이 설정은 `native_retarget_report.json`의 `contact_objective`에 기록된다.
 
 DexEE는 서로 다른 손가락의 충돌 형상과 영상에 그리는 각 부품의 볼록 껍질 사이에 **1 mm 간격**을 두고 관절 자세를 맞춘다. 이 값은 손가락과 물체 사이의 허용 간격과 독립적이다. 시간 평활화가 간격이나 액추에이터 속도 조건을 위반하면 검사를 통과하는 원래 자세 쪽으로 조정한다. `native_retarget_report.json`의 `self_collision`에 저장 프레임의 최소 간격과 관통 깊이를 기록한다. 거리 조회는 2 mm에서 잘리므로 `min_capped_distance_mm_by_pair`의 2는 ‘2 mm 이상’을 뜻한다.
@@ -79,6 +81,12 @@ python -m video_grasps.stage03_surface_targets scan --run "$RUN" --dots "$RUN/fi
 ```bash
 python -m video_grasps.stage01_retarget.first_touch --baseline "$OLD_FIT" --candidate "$NEW" --pad-neighborhood-mm 20 --max-gap-mm 2 --output "$NEW/first_touch.json"
 python -m video_grasps.stage03_surface_targets.compare_pads --baseline "$OLD_FIT" --candidate "$NEW" --pad-neighborhood-mm 20 --max-gap-mm 2 --inspect-frame 100 --output "$NEW/pad_comparison.json"
+```
+
+접근 자세를 비교할 때는 `OLD_FIT`에 이전 손끝 패드 방식으로 합성한 결과를 지정한다. 아래 명령은 각 손가락에 첫 접촉 표시가 생기기 전까지의 평균 굽힘 오차와 손끝 위치 오차를 함께 기록한다. 지정한 프레임에서는 사람·기존 로봇·수정 로봇의 두 마디 굽힘 크기(°)도 출력한다.
+
+```bash
+python -m video_grasps.stage01_retarget.compare_shape --baseline "$OLD_FIT" --candidate "$NEW" --inspect-frame 43 --output "$NEW/shape_comparison.json"
 ```
 
 ## 접근 정책과 인양 검증

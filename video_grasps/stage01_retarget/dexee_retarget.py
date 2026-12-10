@@ -11,6 +11,8 @@ from grasp_retargeting.kinematics import camera_extrinsics, filter_trajectory, s
 from grasp_retargeting.mesh_geometry import hull_plane_distance, sample_collision_grid, transform_points
 from grasp_retargeting.native_hands import NativeHand
 
+from .approach_shape import ApproachShape, human_bends
+from .approach_weights import FADE_FINGER_LENGTHS, approach_weights
 from .audit import world_up_in_camera, wrist_metrics
 from .motion import command_bounds, control_slew_rates
 from .motion_audit import trajectory_motion
@@ -22,6 +24,7 @@ from .wrist import FIT_VERSION, PALM_GUIDE, WRIST_GUIDES, palm_wrist_pose
 
 HAND = 'shadow_dexee'
 CONTACT_OBJECTIVE = 'inward_distal_pad_region'
+SHAPE_OBJECTIVE = 'reference_finger_bend'
 # The larger query horizon keeps the signed constraint informative on both
 # sides of the required clearance. Distances beyond this horizon are capped.
 FINGER_CLEARANCE_M = .001
@@ -66,6 +69,11 @@ class DexeeFit:
         meshes = {str(gid): [hand.geom_mesh(gid)] for gid in hand.geom_ids}
         self.samples = surface_samples(meshes, 64)
         self.pad_contact = PadContactFit(hand, geometry)
+        self.shape = ApproachShape(hand)
+        self.reference_bends = human_bends(geometry['joints_cv'])
+        self.contact_distance_m = float(geometry.get('source_contact_distance_m', .006))
+        self.shape_weights, self.source_gaps_m, self.weight_method = approach_weights(
+            geometry, hand.entry['human_fingers'], self.contact_distance_m)
 
     def surfaces(self, object_from_hand):
         return {gid: transform_points(points, object_from_hand @ self.hand.geom_pose(int(gid)))
@@ -100,6 +108,7 @@ class DexeeFit:
             root = translated_root(x)
             tip_error = transform_points(hand.tips(), root) - target_tips
             cost = .4 * np.mean(tip_error**2) / .02**2
+            cost += self.shape.loss(self.reference_bends[i], self.shape_weights[i])
             # Preserve registration of the three-tip centroid even if curling
             # requires the mount to translate away from the neutral guide.
             cost += .1 * np.sum((tip_error.mean(axis=0) / .01)**2)
@@ -170,9 +179,11 @@ def run(args):
     output = args.output
     with np.load(output / 'geometry.npz', allow_pickle=False) as archive:
         geometry = {key: archive[key] for key in GEOMETRY_KEYS}
-        for key in ('object_vertices', 'object_faces'):
+        for key in ('object_vertices', 'object_faces', 'raw_mano_cv'):
             if key in archive:
                 geometry[key] = archive[key]
+    geometry_report = json.loads((output / 'geometry_report.json').read_text())
+    geometry['source_contact_distance_m'] = geometry_report.get('contact_distance_m', .006)
     ids, joints, object_poses = (geometry[key] for key in ('source_frame_ids', 'joints_cv', 'object_pose_cv'))
     if ids.ndim != 1 or not ids.size or ids.dtype.kind not in 'iu':
         raise ValueError('Expected nonempty integer source frame IDs')
@@ -214,7 +225,7 @@ def run(args):
     roots = camera @ root_world
     qpos = np.array([hand.controls_to_qpos(control) for control in controls])
     penetration, mounts, native_tips, fitted_tips, fitted_knuckles = [], [], [], [], []
-    joint_gaps, joint_penetrations = [], []
+    joint_gaps, joint_penetrations, fitted_bends = [], [], []
     for i, posture in enumerate(qpos):
         hand.set_qpos(posture)
         gaps = solver.collision.distances()
@@ -223,6 +234,7 @@ def run(args):
             raise RuntimeError(f'Cross-finger collision guard failed at source frame {ids[i]}')
         joint_gaps.append(gaps.copy())
         joint_penetrations.append(depths.copy())
+        fitted_bends.append(solver.shape.robot_bends())
         mounts.append(transform_points(hand.data.site_xpos[[solver.mount_id]], roots[i])[0])
         fitted_knuckles.append(transform_points(hand.data.xpos[solver.knuckle_ids], roots[i]))
         native_tips.append(hand.tips())
@@ -256,7 +268,10 @@ def run(args):
                         fitted_mount_cv_m=mounts, fitted_tips_cv_m=fitted_tips,
                         fitted_knuckles_cv_m=fitted_knuckles, self_collision_pairs=pair_names,
                         self_distance_capped_m=joint_gaps, native_cross_finger_penetration_m=joint_penetrations,
-                        smoothing_fraction=smoothing_fraction, contact_objective=CONTACT_OBJECTIVE)
+                        smoothing_fraction=smoothing_fraction, contact_objective=CONTACT_OBJECTIVE,
+                        shape_objective=SHAPE_OBJECTIVE, human_reference_bends_rad=solver.reference_bends,
+                        fitted_signed_bends_rad=np.asarray(fitted_bends), shape_reference_weights=solver.shape_weights,
+                        source_digit_gap_m=solver.source_gaps_m)
     report = dict(hand=HAND, fingers=hand.entry['finger_count'], frames=len(ids), joint_positions=hand.model.nq,
                   native_controls=hand.model.nu, human_finger_mapping=hand.entry['human_fingers'],
                   solver_converged_frames=int(np.sum(converged)), smoothing_sigma_frames=args.sigma,
@@ -264,6 +279,9 @@ def run(args):
                   mean_fitted_tip_error_mm=float(np.linalg.norm(fitted_tips - human_tips, axis=2).mean() * 1000),
                   wrist_guide=args.wrist_guide, fit_version=FIT_VERSION, wrist_metrics=metrics, self_collision=collision_report,
                   contact_objective=dict(solver.pad_contact.settings, name=CONTACT_OBJECTIVE),
+                  approach_shape=dict(solver.shape.settings, name=SHAPE_OBJECTIVE, weight_source=solver.weight_method,
+                                      source_contact_distance_mm=solver.contact_distance_m * 1000.,
+                                      fade_width_in_finger_lengths=FADE_FINGER_LENGTHS),
                   motion=trajectory_motion(camera, roots, qpos, native_tips, ids, fps),
                   command_slew_rad_s=solver.slew_rates.tolist(),
                   knuckle_landmarks={'robot': ['F1/finger_knuckle', 'F2/finger_knuckle'], 'MANO': [5, 9]})

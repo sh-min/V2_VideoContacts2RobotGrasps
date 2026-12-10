@@ -17,6 +17,37 @@ from video_grasps.stage02_fingertips.pads import fingertip_trajectory
 
 
 class DexeeWorkerTests(unittest.TestCase):
+    def test_open_approach_prefers_a_straighter_joint_even_with_a_matched_tip(self):
+        if not (model_dir() / source_entries()[dexee_retarget.HAND]['source']['model_file']).is_file():
+            self.skipTest('Pinned DexEE model is required')
+        hand = dexee_retarget.NativeHand(dexee_retarget.HAND)
+        controls = np.array(hand.entry['neutral_ctrl'])
+        spread_joint = hand.model.joint('F2/J0').id
+        spread_control, = np.flatnonzero(hand.model.actuator_trnid[:, 0] == spread_joint)
+        controls[spread_control] = -.55  # Give F2 clearance in both test postures.
+        joint_id = hand.model.joint('F2/J2').id
+        j2, = np.flatnonzero(hand.model.actuator_trnid[:, 0] == joint_id)
+        sites = [[hand.model.site(f'F{f}/{s}').id for s in ('j1_site', 'j2_site', 'j3_site', 'fingertip_site')]
+                 for f in range(3)]
+        controls[j2] = np.deg2rad(18.)
+        hand.set_qpos(hand.controls_to_qpos(controls))
+        straighter = hand.data.site_xpos[sites].copy()
+        controls[j2] = np.deg2rad(50.)
+        hand.set_qpos(hand.controls_to_qpos(controls))
+        # Keep the endpoint goals exactly where the curled hand already is.
+        # Give the shorter source finger an 18-degree turn at the middle joint.
+        chains = .65 * (straighter - straighter[:, -1:]) + hand.tips()[:, None]
+        joints = np.zeros((1, 21, 3))
+        joints[0, 1:13] = chains.reshape(12, 3)
+        geometry = dict(joints_cv=joints, object_pose_cv=np.eye(4)[None], source_frame_ids=np.array([0]),
+                        collision_field=np.ones((4, 4, 4)), grid_origin=np.full(3, -.2), grid_step=.2,
+                        finger_labels=np.arange(3), contact_mask=np.zeros((1, 3), bool))
+        solver = dexee_retarget.DexeeFit(hand, geometry)
+        start = np.r_[(controls - hand.centre) / hand.half, np.zeros(3)]
+        accepted, _, _ = solver.frame(0, np.eye(4), start, None, 16)
+        self.assertTrue(solver.safe_command(hand.centre + hand.half * accepted[:-3]))
+        self.assertLess(np.rad2deg(solver.shape.robot_bends()[2, 0]), 40.)
+
     def test_optimizer_cannot_accept_a_better_scoring_intersecting_pose(self):
         hand = dexee_retarget.HAND
         if not (model_dir() / source_entries()[hand]['source']['model_file']).is_file():
@@ -107,6 +138,9 @@ class DexeeWorkerTests(unittest.TestCase):
                 np.testing.assert_array_equal(result['native_cross_finger_penetration_m'], np.zeros((2, 3)))
                 self.assertEqual(result['fit_version'], dexee_retarget.FIT_VERSION)
                 self.assertEqual(str(result['contact_objective']), 'inward_distal_pad_region')
+                self.assertEqual(str(result['shape_objective']), 'reference_finger_bend')
+                self.assertEqual(result['fitted_signed_bends_rad'].shape, (2, 3, 2))
+                np.testing.assert_array_equal(result['shape_reference_weights'], np.zeros((2, 3)))
                 delta = np.abs(np.diff(result['unsmoothed_controls'], axis=0))[0]
                 self.assertGreater(delta.max(), .05)
                 self.assertTrue(np.all(delta <= result['native_command_slew_rad_s'] / 30. + 1e-10))
@@ -121,6 +155,7 @@ class DexeeWorkerTests(unittest.TestCase):
             self.assertEqual(fingertip_trajectory(output)['pad_centers_object_m'].shape, (2, 3, 3))
             report = json.loads((output / 'native_retarget_report.json').read_text())
             self.assertEqual(report['contact_objective']['name'], 'inward_distal_pad_region')
+            self.assertEqual(report['approach_shape']['name'], 'reference_finger_bend')
             audit = report['wrist_metrics']
             self.assertEqual(audit['reference_inverted_frames'], 0)
             self.assertEqual(audit['examples'][0]['source_frame'], 100)
