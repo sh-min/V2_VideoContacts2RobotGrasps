@@ -67,6 +67,10 @@ def rotation_error(target, actual):
     return Rotation.from_matrix(target @ actual.T).as_rotvec()
 
 
+def guarded_pad_name(body_name, offset):
+    return f"{body_name}/guarded_native_pad_{offset}"
+
+
 def native_contact_layout(model, binding):
     """Bind the same physical pad colliders after composing the native hand into the tabletop scene."""
     hand, native = binding.hand, binding.hand.model
@@ -87,7 +91,9 @@ def native_contact_layout(model, binding):
             if not 0 <= offset < model.body_geomnum[body]:
                 raise ValueError(f"Missing native pad geometry on {body_name}")
             new = int(model.body_geomadr[body] + offset)
-            if (new not in hands or new in pads or model.geom(new).name != native.geom(int(old)).name
+            old_name, new_name = native.geom(int(old)).name, model.geom(new).name
+            same_name = new_name == old_name or (not old_name and new_name == guarded_pad_name(body_name, offset))
+            if (new not in hands or new in pads or not same_name
                     or model.geom_type[new] != native.geom_type[old]
                     or not np.allclose(model.geom_pos[new], native.geom_pos[old])
                     or not np.allclose(model.geom_size[new], native.geom_size[old])

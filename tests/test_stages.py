@@ -125,8 +125,8 @@ class LiftTests(unittest.TestCase):
         return LiftEvidence(["left", "right"], 1., .05, start_mode=mode, criteria=LiftCriteria(success_hold_s=.1))
 
     @staticmethod
-    def sample(tracker, t, phase, table, loads=(.5, .5)):
-        tracker.observe(time_s=t, phase=phase, table_force_n=table, matched_loads_n=loads, matched_upward_n=1.,
+    def sample(tracker, t, phase, table, loads=(.5, .5), upward=1.):
+        tracker.observe(time_s=t, phase=phase, table_force_n=table, matched_loads_n=loads, matched_upward_n=upward,
                         rise_m=.09, bottom_clearance_m=.09, clean_contacts=True)
 
     def test_success_requires_final_contiguous_loaded_hold(self):
@@ -144,6 +144,20 @@ class LiftTests(unittest.TestCase):
             for t, phase in enumerate(["squeeze", "lift", "hold", "hold", "hold"]):
                 self.sample(evidence, t*.05, phase, float(t == 0))
             self.assertEqual(evidence.report()["success"], expected)
+
+    def test_at_targets_can_seat_after_weight_transfers_from_table_to_tips(self):
+        for mode, initial_table, expected in (("at_targets", 1., True), ("at_targets", 0., False),
+                                                ("from_approach", 1., False)):
+            with self.subTest(mode=mode, initial_table=initial_table):
+                evidence = self.tracker(mode)
+                self.sample(evidence, 0., "settle", initial_table, loads=(0., 0.), upward=0.)
+                self.sample(evidence, .05, "squeeze", 0., upward=.7)
+                self.assertFalse(evidence.seated)
+                self.sample(evidence, .10, "squeeze", 0.)
+                self.assertEqual(evidence.seated, expected)
+                for t in (.15, .20, .25):
+                    self.sample(evidence, t, "hold", 0.)
+                self.assertEqual(evidence.report()["success"], expected)
 
     def test_gap_or_phase_reset_is_detected(self):
         evidence = self.tracker("from_approach")

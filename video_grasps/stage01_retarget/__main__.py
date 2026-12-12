@@ -1,4 +1,4 @@
-"""Retarget grasp videos, or refit a native DexEE trajectory from measured geometry."""
+"""Retarget grasp videos and refit native hands from calibrated geometry and HaCO."""
 import json
 import math
 import os
@@ -17,6 +17,7 @@ from .wrist import FIT_VERSION, HACO_FIT_VERSION, PALM_GUIDE
 
 
 DEXEE = 'shadow_dexee'
+NATIVE_HACO_WORKER = 'video_grasps.stage01_retarget.native_haco'
 WORKER = 'video_grasps.stage01_retarget.dexee_retarget'
 GEOMETRY = ('geometry.npz', 'geometry_report.json')
 POSE = 'initial_object_pose_world.npy'
@@ -36,8 +37,8 @@ def parser():
     commands = next(action for action in cli._actions if action.dest == 'command')
     for name in ('plan', 'run'):
         wrist_options(commands.choices[name])
-    refit = commands.add_parser('refit', help='Reuse measured geometry to refit DexEE in a fresh directory')
-    refit.add_argument('--hand', choices=(DEXEE,), default=DEXEE)
+    refit = commands.add_parser('refit', help='Reuse measured geometry to refit a native hand in a fresh directory')
+    refit.add_argument('--hand', choices=(DEXEE, 'robotiq_2f85', 'leap_hand', 'shadow_hand'), default=DEXEE)
     refit.add_argument('--source', type=Path, required=True, help='Directory containing geometry.npz and geometry_report.json')
     refit.add_argument('--output', type=Path, required=True)
     refit.add_argument('--sigma', type=float, default=2.5)
@@ -173,9 +174,11 @@ def refit(args, guide):
         for path in (clip / 'video_L.mp4', clip / 'inpaint_processor/background.mkv', clip / 'interaction_objects/object_mask.npy', baseline):
             if path is not None and not path.is_file():
                 raise FileNotFoundError(path)
-    steps = [('retarget', [os.environ.get('CGR_NATIVE_PYTHON', sys.executable), '-u', '-m', WORKER,
+    worker = WORKER if args.hand == DEXEE else NATIVE_HACO_WORKER
+    guide_args = solver_args(guide) if guide is not None else []
+    steps = [('retarget', [os.environ.get('CGR_NATIVE_PYTHON', sys.executable), '-u', '-m', worker,
                            '--hand', args.hand, '--output', str(output), '--sigma', str(args.sigma),
-                           '--max-iterations', str(args.max_iterations), *solver_args(guide)])]
+                           '--max-iterations', str(args.max_iterations), *guide_args])]
     if haco_path is not None:
         steps[0][1].extend(['--haco-reference', str(output / HACO_REFERENCE)])
     if args.render:
@@ -192,11 +195,13 @@ def refit(args, guide):
         if any(output.iterdir()):
             raise FileExistsError(f'Refit needs a fresh output directory: {output}')
         manifest = {'hand': args.hand, 'model_source': source_entries()[args.hand]['source'],
-                    'dexee_wrist': guide, 'geometry_source': str(source), 'source_geometry_sha256': geometry_hashes(source),
+                    'geometry_source': str(source), 'source_geometry_sha256': geometry_hashes(source),
                     'processed': str(clip), 'camera_sha256': digest(clip / 'camera.json'),
                     'camera_calibration': str(calib), 'camera_calibration_sha256': digest(calib),
                     'start_frame': int(ids[0]), 'frames': int(ids.size), 'sigma': args.sigma,
                     'max_iterations': args.max_iterations, 'baseline': str(baseline) if baseline else None}
+        if guide is not None:
+            manifest['dexee_wrist'] = guide
         if haco_path is not None:
             shutil.copyfile(haco_path, output / HACO_REFERENCE)
             if digest(output / HACO_REFERENCE) != haco_hash:
@@ -223,6 +228,10 @@ def main(argv=None):
     if args.hand != DEXEE:
         if args.wrist_guide is not None or args.world_up_file is not None:
             cli.error('Wrist guidance is only available for shadow_dexee')
+        if args.command == 'refit':
+            if args.haco_reference is None:
+                cli.error('Native HaCO refit requires --haco-reference')
+            return refit(args, None)
         return upstream.main(argv)
     guide = wrist_config(args)
     if args.command == 'refit':

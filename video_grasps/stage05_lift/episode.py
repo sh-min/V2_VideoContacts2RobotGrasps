@@ -49,8 +49,9 @@ class DotLiftObserver:
         self.criteria = criteria
         if data.time != 0:
             raise ValueError("Initialize the observer at the original episode reset")
+        frame_key = "source_frame_ids_per_finger" if "source_frame_ids_per_finger" in targets else "source_frame_id"
         self.source = {key: np.array(targets[key], copy=True) for key in (
-            "hand", "finger_names", "source_frame_id", "geometry_sha256", "trajectory_sha256", "model_sha256",
+            "hand", "finger_names", frame_key, "geometry_sha256", "trajectory_sha256", "model_sha256",
             "point_object", "normal_object", "triangle_id", "barycentric")}
         count = len(self.source["finger_names"])
         self.obj = model.body("object").id

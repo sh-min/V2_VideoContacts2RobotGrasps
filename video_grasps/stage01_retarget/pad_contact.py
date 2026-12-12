@@ -1,4 +1,4 @@
-"""Fit the flexion-facing DexEE fingertip sensor surface to a demonstrated contact region."""
+"""Fit the inward native fingertip surface to a demonstrated contact region."""
 from dataclasses import dataclass
 
 import mujoco
@@ -124,7 +124,15 @@ class PadContactFit:
     def __init__(self, hand, geometry):
         self.hand = hand
         self.binding = bind_pads(hand)
-        self.patches = tuple(_sample_patch(hand, self.binding, f) for f in range(len(self.binding.body_ids)))
+        if hand.name == 'shadow_dexee':
+            self.patches = tuple(_sample_patch(hand, self.binding, f) for f in range(len(self.binding.body_ids)))
+            patch_source = dict(visual_patch_geoms=[f'{f}/distal_sensor_geom' for f in self.binding.finger_names],
+                                pad_radius_mm=1000 * PAD_RADIUS_M)
+        else:
+            from ..stage02_fingertips.patches import fingerprint_samples
+
+            self.patches = tuple(points for points, _ in fingerprint_samples(self.binding))
+            patch_source = dict(patch_bodies=list(self.binding.body_names), patch_source='native_fingerprint_surface')
         self.planes = np.asarray(geometry.get('hull_equations', np.empty((0, 4))), dtype=float)
         if (self.planes.ndim != 2 or self.planes.shape[1] != 4 or not np.isfinite(self.planes).all()
                 or not np.allclose(np.linalg.norm(self.planes[:, :3], axis=1), 1., atol=1e-5)):
@@ -135,10 +143,10 @@ class PadContactFit:
         if 'object_vertices' in geometry:
             self.surface = ObjectSurface(geometry['object_vertices'], geometry['object_faces'], self.planes)
         self.settings = dict(
-            pad_radius_mm=1000 * PAD_RADIUS_M, tangential_tolerance_mm=1000 * TANGENT_TOLERANCE_M,
+            tangential_tolerance_mm=1000 * TANGENT_TOLERANCE_M,
             normal_scale_mm=1000 * NORMAL_SCALE_M, tangential_scale_mm=1000 * TANGENT_SCALE_M,
             near_patch_fraction=PATCH_FRACTION, contact_weight=PAD_WEIGHT,
-            visual_patch_geoms=[f'{f}/distal_sensor_geom' for f in self.binding.finger_names],
+            **patch_source,
             samples_per_finger=[len(patch) for patch in self.patches],
             object_surface='measured_mesh_with_hull_fallback' if self.surface is not None else 'proxy_only',
         )

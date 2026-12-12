@@ -54,6 +54,24 @@ class WristCLI(unittest.TestCase):
         self.assertNotIn(cli.WORKER, other)
         self.assertFalse(self.output.exists())
 
+    def test_all_native_refits_use_the_same_haco_reference(self):
+        reference = self.old / 'haco_reference.npz'
+        np.savez(reference, geometry_sha256=cli.digest(self.old / 'geometry.npz'),
+                 source_frame_ids=[3, 4], probabilities=np.zeros((2, 778)))
+        for hand in ('robotiq_2f85', 'leap_hand', 'shadow_hand', 'shadow_dexee'):
+            with self.subTest(hand=hand), patch.object(cli, 'execute') as execute:
+                output = self.root / hand
+                self.run_cli(['refit', '--source', str(self.old), '--output', str(output),
+                              '--hand', hand, '--haco-reference', str(reference)])
+                _, command = execute.call_args.args
+                expected = cli.WORKER if hand == 'shadow_dexee' else cli.NATIVE_HACO_WORKER
+                self.assertEqual(command[command.index('-m') + 1], expected)
+                copied = Path(command[command.index('--haco-reference') + 1])
+                self.assertEqual(copied, output / cli.HACO_REFERENCE)
+                manifest = json.loads((output / 'native_run.json').read_text())
+                self.assertEqual(manifest['haco_reference']['sha256'], cli.digest(reference))
+                self.assertEqual(cli.digest(copied), cli.digest(reference))
+
     def test_fresh_refit_uses_cached_measurements_and_writes_provenance(self):
         with patch.object(cli, 'execute') as execute:
             self.run_cli([*self.refit, '--plan'])

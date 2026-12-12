@@ -33,6 +33,16 @@ class LiftEvidence:
         self.started_on_support = self.seated = self.saw_approach = False
         self.final_hold_s = self.best_hold_s = self.peak_matched_rise_m = 0.
 
+    def support_source(self, table_force_n, matched_upward_n):
+        """Detect table support or a transfer of the object's weight to the assigned tips."""
+        s = self.criteria
+        if table_force_n >= s.support_threshold_n:
+            return "table"
+        min_tip_support = max(self.weight - s.support_threshold_n, self.weight * s.min_upward_weight_fraction)
+        if self.start_mode == "at_targets" and self.started_on_support and matched_upward_n >= min_tip_support:
+            return "fingertips"
+        return None
+
     def observe(self, *, time_s, phase, table_force_n, matched_loads_n, matched_upward_n,
                 rise_m, bottom_clearance_m, clean_contacts):
         s = self.criteria
@@ -49,9 +59,10 @@ class LiftEvidence:
         supported = table_force_n >= s.support_threshold_n
         ready = clean_contacts and bool(np.all(loads >= s.contact_threshold_n))
         self.saw_approach |= phase == "approach"
-        if phase in ("settle", "approach", "squeeze") and supported:
-            self.started_on_support = True
-            if ready and (self.start_mode == "at_targets" or self.saw_approach):
+        if phase in ("settle", "approach", "squeeze"):
+            self.started_on_support |= supported
+            if (ready and (self.start_mode == "at_targets" or self.saw_approach)
+                    and self.support_source(table_force_n, matched_upward_n)):
                 self.seated = True
         airborne = (self.seated and ready and not supported
                     and matched_upward_n >= self.weight * s.min_upward_weight_fraction)

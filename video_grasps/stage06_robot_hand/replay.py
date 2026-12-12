@@ -16,7 +16,10 @@ from .measurements import (HINGE_TOLERANCE_RAD, PENETRATION_TOLERANCE_M, SLIDE_T
 
 
 def run_native_hand_replay(config, initial_object_pose, *, path, support_vertices, points_object,
-                           binding, physical_object_sha256, criteria=LiftCriteria(), on_frame=None):
+                           binding, physical_object_sha256, criteria=LiftCriteria(), on_frame=None,
+                           control_filter=None, start_mode="from_approach", target_at_time=None,
+                           include_release=False, wrist_filter=None, reset_actuator_controls=None,
+                           compensate_wrist_gravity=False, grasp_only=False):
     model = mujoco.MjModel.from_xml_path(str(Path(config["prepared"]) / "scene.xml"))
     if binding.hand.name != config["embodiment"] or path.joint_names != tuple(binding.hand.joint_names):
         raise ValueError("The trajectory and scene must use the same native hand")
@@ -30,7 +33,21 @@ def run_native_hand_replay(config, initial_object_pose, *, path, support_vertice
             or model.body_gravcomp[obj] or model.opt.gravity[2] >= 0 or not np.allclose(model.opt.gravity[:2], 0.)):
         raise ValueError("Native replay requires gravity, contact, actuators and native constraints")
     times, phases = np.asarray(path.time_s), tuple(path.phases)
-    check_approach_phases(phases)
+    if grasp_only:
+        sequence = tuple(p for i, p in enumerate(phases) if not i or p != phases[i - 1])
+        if start_mode != "from_approach" or sequence != ("settle", "approach", "squeeze"):
+            raise ValueError("Grasp-only replay ends after the squeeze phase")
+    elif start_mode == "from_approach":
+        motion = tuple(p for p in phases if p != "release") if include_release else phases
+        check_approach_phases(motion)
+        if include_release and "release" in phases and any(p != "release" for p in phases[phases.index("release"):]):
+            raise ValueError("Release must follow the continuous grasp and lift")
+    elif start_mode == "at_targets":
+        sequence = tuple(p for i, p in enumerate(phases) if not i or p != phases[i - 1])
+        if sequence not in (("squeeze", "lift", "hold"), ("settle", "squeeze", "lift", "hold")):
+            raise ValueError("Expected an optional settle followed by squeeze, lift and hold from the contact pose")
+    else:
+        raise ValueError("Select at_targets or from_approach")
     sites, vertices = np.asarray(points_object), np.asarray(support_vertices)
     if (len(phases) != len(times) or not np.isfinite(times).all() or times[0] != 0. or np.any(np.diff(times) <= 0)
             or sites.shape != (len(finger_names), 3) or vertices.ndim != 2 or vertices.shape[1] != 3 or not len(vertices)
@@ -59,12 +76,21 @@ def run_native_hand_replay(config, initial_object_pose, *, path, support_vertice
         pose = _pose(value)
         adr = int(model.joint(joint).qposadr[0])
         data.qpos[adr:adr + 3], data.qpos[adr + 3:adr + 7] = pose[:3, 3], quat_wxyz(pose[:3, :3])
-    data.qpos[qadr], data.ctrl[aids] = first.qpos, first.controls
+    reset_controls = first.controls if reset_actuator_controls is None else np.asarray(reset_actuator_controls)
+    if (reset_controls.shape != lower.shape or not np.isfinite(reset_controls).all()
+            or np.any(reset_controls < lower - 1e-8) or np.any(reset_controls > upper + 1e-8)):
+        raise ValueError("The actuator preload at reset exceeds the native bounds")
+    data.qpos[qadr], data.ctrl[aids] = first.qpos, reset_controls
     mujoco.mj_forward(model, data)
     if not np.allclose(data.geom_xmat[table].reshape(3, 3)[:, 2], [0, 0, 1]):
         raise ValueError("Expected a horizontal support")
     weight = float(-model.body_subtreemass[obj] * model.opt.gravity[2])
-    hold = LiftEvidence(finger_names, weight, dt, start_mode="from_approach", criteria=criteria)
+    hand_bodies = np.flatnonzero(model.body_rootid == root)
+    remaining_mass = model.body_mass[hand_bodies] * (1. - model.body_gravcomp[hand_bodies])
+    residual_gravity = remaining_mass[:, None] * model.opt.gravity
+    compensate_residual = compensate_wrist_gravity and bool(np.any(residual_gravity))
+    hand_gravity = residual_gravity.sum(axis=0)
+    hold = LiftEvidence(finger_names, weight, dt, start_mode=start_mode, criteria=criteria)
     limits = _equality_limits(model)
     dimensions = np.array([e["components"] for e in limits], dtype=int) * model.eq_active0
     eq_tol = np.array([e["tolerance"] for e in limits])
@@ -79,7 +105,8 @@ def run_native_hand_replay(config, initial_object_pose, *, path, support_vertice
         if abs(t - step * dt) > 1e-7 or not np.isfinite(data.qpos).all() or not np.isfinite(data.qvel).all():
             raise RuntimeError("Numerical instability during native hand replay")
         rot = data.xmat[obj].reshape(3, 3)
-        anchors = sites @ rot.T + data.xpos[obj]
+        frame_sites = sites if target_at_time is None else target_at_time(t)[0]
+        anchors = frame_sites @ rot.T + data.xpos[obj]
         contacts = _contacts(model, data, collision, table, hands, pads, anchors, criteria.contact_tolerance_m)
         bottom = float((vertices @ rot[2]).min() + data.xpos[obj, 2] - table_z)
         depths = np.array([contacts["table_depth"], contacts["self_depth"], contacts["object_depth"]])
@@ -100,14 +127,26 @@ def run_native_hand_replay(config, initial_object_pose, *, path, support_vertice
             break
         cmd = path.sample(min(t, times[-1]))
         wrist = cmd.wrist_world
+        if wrist_filter is not None:
+            wrist = _pose(wrist_filter(model, data, wrist, t, phase))
         mujoco.mj_objectVelocity(model, data, mujoco.mjtObj.mjOBJ_XBODY, root, velocity, 0)
         force = config["wrist_position_kp"] * (wrist[:3, 3] - data.xpos[root]) + config["wrist_position_kd"] * (
             (wrist[:3, 3] - previous[:3, 3]) / dt - velocity[3:])
         torque = config["wrist_rotation_kp"] * rotation_error(wrist[:3, :3], data.xmat[root].reshape(3, 3)) + (
             config["wrist_rotation_kd"] * (rotation_error(wrist[:3, :3], previous[:3, :3]) / dt - velocity[:3]))
+        if compensate_residual:
+            force -= hand_gravity
+            torque -= np.cross(data.xipos[hand_bodies] - data.xipos[root], residual_gravity).sum(axis=0)
         data.xfrc_applied[root, :3] = _norm_limit(force, config["wrist_force_limit_n"])
         data.xfrc_applied[root, 3:] = _norm_limit(torque, config["wrist_torque_limit_nm"])
-        data.ctrl[aids] = cmd.controls
+        if control_filter is None:
+            data.ctrl[aids] = cmd.controls
+        else:
+            filtered = np.asarray(control_filter(model, data, cmd.controls), dtype=float)
+            if (filtered.shape != lower.shape or not np.isfinite(filtered).all()
+                    or np.any(filtered < lower - 1e-8) or np.any(filtered > upper + 1e-8)):
+                raise ValueError("Feedback control exceeds native actuator bounds")
+            data.ctrl[aids] = filtered
         previous = wrist
         mujoco.mj_step(model, data)
         mujoco.mj_forward(model, data)
