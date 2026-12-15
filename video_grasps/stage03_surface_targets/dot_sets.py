@@ -8,15 +8,16 @@ from scipy.optimize import linprog
 
 @dataclass(frozen=True)
 class Support:
-    """Static point-contact surrogate in object coordinates. No torsion at contacts."""
+    """Static contact in object coordinates, with optional soft-finger friction."""
     com: np.ndarray
     weight_up: np.ndarray
     length_m: float
     mu: float
     min_normal_n: float
     limit_n: float
+    torsion_m: float = 0.
 
-    def solve(self, points, normals):
+    def solve(self, points, normals, *, fixed_normal_n=None):
         """Minimize force and moment imbalance under an inscribed friction pyramid.
 
         Torque is divided by a fixed object radius. A small peak-load penalty
@@ -30,12 +31,28 @@ class Support:
         v = np.cross(inward, u)
         angles = np.arange(8)[:, None] * (np.pi / 4.)
         rays = inward[:, None] + self.mu * (np.cos(angles)*u[:, None] + np.sin(angles)*v[:, None])
-        moments = np.cross((points-self.com)[:, None], rays) / self.length_m
+        if not np.isfinite(self.torsion_m) or self.torsion_m < 0.:
+            raise ValueError('Invalid torsional friction coefficient')
+        if self.torsion_m:
+            # Inscribed directions of the coupled tangential/torsional friction ellipsoid.
+            # Pure twist and equal mixed loads share the same normal-force budget.
+            mid = inward[:, None] + (rays-inward[:, None])/np.sqrt(2.)
+            rays = np.concatenate((rays, mid, mid, inward[:, None], inward[:, None]), axis=1)
+            twist = self.torsion_m*np.repeat([0., 2**-.5, -2**-.5, 1., -1.], [8,8,8,1,1])
+        else:
+            twist = np.zeros(len(angles))
+        moments = (np.cross((points-self.com)[:, None], rays)
+                   + twist[None,:,None]*inward[:,None]) / self.length_m
         w = np.concatenate([rays, moments], axis=2).reshape(-1, 6).T
         weight = np.linalg.norm(self.weight_up)
         # Nonnegative ray coefficients sum to each DOT's normal load.
-        loads = np.repeat(np.eye(count), len(angles), axis=1)
+        loads = np.repeat(np.eye(count), len(twist), axis=1)
         cap = self.limit_n / np.sqrt(1. + self.mu**2)
+        floor = self.min_normal_n
+        if fixed_normal_n is not None:
+            if not floor <= fixed_normal_n <= cap:
+                raise ValueError('Fixed load outside the static force budget')
+            floor = cap = fixed_normal_n
         # Last 13 variables are +/- residuals on six axes and the peak load.
         equality = np.column_stack([w, np.eye(6), -np.eye(6), np.zeros(6)])
         constraints = np.zeros((2*count, equality.shape[1]))
@@ -44,18 +61,21 @@ class Support:
         constraints[count:, :w.shape[1]] = -loads
         objective = np.r_[np.zeros(w.shape[1]), np.ones(12)/weight, 1.e-6/cap]
         res = linprog(objective, A_eq=equality, b_eq=np.r_[self.weight_up, np.zeros(3)],
-                      A_ub=constraints, b_ub=np.r_[np.zeros(count), -np.full(count, self.min_normal_n)],
+                      A_ub=constraints, b_ub=np.r_[np.zeros(count), -np.full(count, floor)],
                       bounds=[(0., None)]*(len(objective)-1)+[(0., cap)], method='highs')
         if not res.success:
             raise RuntimeError(res.message)
-        forces = (rays*res.x[:-13].reshape(count, -1, 1)).sum(axis=1)
+        coefficients = res.x[:-13].reshape(count, -1)
+        forces = (rays*coefficients[:,:,None]).sum(axis=1)
+        torques = (coefficients @ twist)[:,None] * inward
         df = forces.sum(axis=0)-self.weight_up
-        dt = np.cross(points-self.com, forces).sum(axis=0)
+        dt = (np.cross(points-self.com, forces) + torques).sum(axis=0)
         error = (np.linalg.norm(df, 1)+np.linalg.norm(dt, 1)/self.length_m)/weight
         return dict(balanced=bool(error <= 1.e-6), residual=float(error),
                     peak_normal_n=float(np.max((forces*inward).sum(axis=1))),
                     force_error_n=float(np.linalg.norm(df)), torque_error_nm=float(np.linalg.norm(dt)),
-                    forces_object_n=forces.tolist())
+                    forces_object_n=forces.tolist(),
+                    **(dict(torsion_m=self.torsion_m, moments_object_nm=torques.tolist()) if self.torsion_m else {}))
 
 
 def screen(samples, vertices, faces, placement):

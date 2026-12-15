@@ -53,9 +53,9 @@ def _pad_usage(controller, model, data):
     normal = np.zeros_like(shear)
     local = np.empty(6)
     for j, c in enumerate(data.contact):
-        if controller.collider not in (c.geom1, c.geom2) or c.dim < 3:
+        if (c.geom1 not in controller.parts and c.geom2 not in controller.parts) or c.dim < 3:
             continue
-        other = c.geom2 if c.geom1 == controller.collider else c.geom1
+        other = c.geom2 if c.geom1 in controller.parts else c.geom1
         slot = controller.pads.get(other)
         if slot is None or np.any(c.friction[:2] <= 0):
             continue

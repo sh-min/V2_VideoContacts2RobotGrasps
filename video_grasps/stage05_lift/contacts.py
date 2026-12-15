@@ -6,6 +6,15 @@ import mujoco
 import numpy as np
 
 
+def collision_ids(model, primary):
+    """All collision parts of the same free body, excluding its visual mesh."""
+    body = int(model.geom_bodyid[primary])
+    start = model.body_geomadr[body]
+    parts = [i for i in range(start, start + model.body_geomnum[body])
+             if i != primary and model.geom(i).name.startswith('object_collision_')]
+    return (primary, *parts)
+
+
 @dataclass(frozen=True)
 class PadContactReading:
     forces: np.ndarray
@@ -27,7 +36,7 @@ class PadContactReading:
 
 
 def measure_pad_contacts(model, data, object_geom, table_geom, tip_geom_to_slot, anchors, *,
-                         precision_m, standard_m):
+                         precision_m, standard_m, parts=None, torsional=False):
     """Match pressure centers to fixed anchors and sum physical contact forces."""
     anchors = np.asarray(anchors, dtype=float)
     if (anchors.ndim != 2 or anchors.shape[1] != 3 or not np.isfinite(anchors).all()
@@ -35,6 +44,8 @@ def measure_pad_contacts(model, data, object_geom, table_geom, tip_geom_to_slot,
         raise ValueError('Expected finite object anchors and ordered positive contact tolerances')
     count = len(anchors)
     com = data.xipos[model.geom_bodyid[object_geom]]
+    if parts is None:
+        parts = (object_geom,)
     forces = np.zeros((count, 3))
     loads = np.zeros(count)
     normal_sums = np.zeros((count, 3))
@@ -46,8 +57,8 @@ def measure_pad_contacts(model, data, object_geom, table_geom, tip_geom_to_slot,
     for i, contact in enumerate(data.contact[:data.ncon]):
         a, b = int(contact.geom1), int(contact.geom2)
         slot_a, slot_b = tip_geom_to_slot.get(a), tip_geom_to_slot.get(b)
-        if object_geom in (a, b):
-            a_is_object = a == object_geom
+        if a in parts or b in parts:
+            a_is_object = a in parts
             other = b if a_is_object else a
             slot = slot_b if a_is_object else slot_a
             if other != table_geom and slot is None:
@@ -57,8 +68,8 @@ def measure_pad_contacts(model, data, object_geom, table_geom, tip_geom_to_slot,
             if other == table_geom:
                 table_force += normal_load
             elif normal_load > 0.:
-                if contact.dim != 3:
-                    raise ValueError('Pad-object pairs must use translational friction only')
+                if contact.dim != (4 if torsional else 3):
+                    raise ValueError('Unexpected pad-object friction dimension')
                 # MuJoCo returns force on geom2 in the solver contact frame.
                 frame = contact.frame.reshape(3, 3)
                 sign = -1. if a_is_object else 1.
@@ -70,6 +81,8 @@ def measure_pad_contacts(model, data, object_geom, table_geom, tip_geom_to_slot,
                 normal_sums[slot] += normal_load * inward
                 wrench[:3] += force
                 wrench[3:] += np.cross(position - com, force)
+                if torsional:
+                    wrench[3:] += sign * local[3] * frame[0]
                 cap_records[slot].append(dict(geom_id=other, position_world_m=position.tolist(),
                                               inward_normal_world=inward.tolist(), normal_load_n=normal_load,
                                               force_on_object_world_n=force.tolist()))

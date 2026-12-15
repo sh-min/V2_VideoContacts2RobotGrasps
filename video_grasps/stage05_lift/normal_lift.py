@@ -12,6 +12,7 @@ from scipy.interpolate import CubicSpline
 from video_grasps.files import digest, save_npz
 
 from video_grasps.stage05_lift import DotLiftObserver, DotScene
+from .contacts import collision_ids
 
 
 
@@ -38,7 +39,7 @@ def smooth(progress, duration):
 
 def run_prepared(case, source, pose_path, output_root, check_inputs, inputs, output=None, *, target_path=None,
                  settings=Settings(), probe_alignment_m=0., normal_force_targets_n=None,
-                 approach_pad_path=None, align_approach_endpoint=False):
+                 approach_pad_path=None, align_approach_endpoint=False, torsion_m=0.):
     """Evaluate already-verified probe sites on a pinned scene."""
     s = settings
     xml, targets, vertices, fingerprint = inputs
@@ -47,7 +48,7 @@ def run_prepared(case, source, pose_path, output_root, check_inputs, inputs, out
     surface = targets["point_object"] @ pose[:3, :3].T + pose[:3, 3]
     tangent_centers = surface + s.radius_m * normals
     scene = DotScene(xml, radius_m=s.radius_m, mass_kg=s.probe_mass_kg, force_limit_n=s.force_limit_n,
-                     friction=[s.sliding_friction] * len(surface))
+                     friction=[s.sliding_friction] * len(surface), torsion_m=torsion_m)
     if normal_force_targets_n is not None:
         normal_force_targets_n = np.asarray(normal_force_targets_n, dtype=float)
         if (normal_force_targets_n.shape != (scene.count,) or not np.isfinite(normal_force_targets_n).all()
@@ -55,11 +56,11 @@ def run_prepared(case, source, pose_path, output_root, check_inputs, inputs, out
             raise ValueError('Supply one positive mesh-normal force target per dot within the motor limit')
     m, d = scene.model, scene.data
     scene.reset(pose, tangent_centers)
-    object_geom = m.geom("object_collision").id
+    parts = collision_ids(m, m.geom("object_collision").id)
     tips = [m.geom(f"tip_{i}").id for i in range(scene.count)]
 
     def gap(slot):
-        return mujoco.mj_geomDistance(m, d, object_geom, tips[slot], 1., None)
+        return min(mujoco.mj_geomDistance(m, d, geom, tips[slot], 1., None) for geom in parts)
 
     offsets = np.zeros(scene.count)
     if probe_alignment_m > 0.:
@@ -101,7 +102,8 @@ def run_prepared(case, source, pose_path, output_root, check_inputs, inputs, out
         reset_centers, lift_centers = centers[0], centers[-1]
         scene.reset(pose, reset_centers)
     start_mode = 'at_targets' if approach is None else 'from_approach'
-    observer = DotLiftObserver(m, d, targets, vertices, start_mode=start_mode, pad_points_local_m=-s.radius_m*normals)
+    observer = DotLiftObserver(m, d, targets, vertices, start_mode=start_mode, pad_points_local_m=-s.radius_m*normals,
+                               torsional=torsion_m > 0.)
     if fingerprint != observer.source["physical_object_sha256"]:
         raise ValueError("The probe scene differs from the prepared object's collision geometry, mass or support")
     initial_gaps = [gap(slot) for slot in range(scene.count)]
@@ -230,6 +232,8 @@ def run_prepared(case, source, pose_path, output_root, check_inputs, inputs, out
                    hand=str(targets["hand"]), timestep_s=dt, sample_count=len(observer.times), duration_s=float(d.time),
                    source=str(source.resolve()), case=str(case.resolve()), initial_pose=str(pose_path.resolve()),
                    initial_pose_sha256=digest(pose_path))
+    if torsion_m:
+        summary['controller']['torsion_m'] = torsion_m
     if approach is not None:
         summary['approach'] = dict(duration_s=float(approach.x[-1]), endpoint_aligned=align_approach_endpoint,
                                    initial_probe_centers_world_m=reset_centers.tolist(),

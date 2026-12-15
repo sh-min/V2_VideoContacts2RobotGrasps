@@ -17,6 +17,7 @@ from .posture import DEFAULT_ALPHAS, PostureTrace, check_alphas, publish_sweep
 from .prepare import CASES, MODELS, ROOT, write_json
 from .transfer import Controller, transfer
 from ..files import digest
+from ..stage05_lift.contacts import collision_ids
 
 MODES = ('position', 'torque', 'impedance')
 
@@ -28,16 +29,20 @@ def prepare_motors(model, binding, hands, collision, table, *, leap_cap):
         # Equal mixing preserves 4.05 ms for hand-object and hand-table contacts.
         # Object-table is a separate explicitly defined 8 ms pair.
         ids = list(hands)
-        all_ids = ids + [collision, table]
-        if not (model.npair == 1 and {model.pair_geom1[0], model.pair_geom2[0]} == {collision, table}
-                and model.pair_solref[0,0] == .008
+        parts = collision_ids(model, collision)
+        support = [*parts, table]
+        all_ids = ids + support
+        if not (model.npair == len(parts) and
+                {frozenset(pair) for pair in zip(model.pair_geom1, model.pair_geom2)}
+                == {frozenset((part, table)) for part in parts}
+                and np.all(model.pair_solref[:,0] == .008)
                 and np.all(model.geom_solmix[all_ids] == 1)
                 and np.all(model.geom_priority[all_ids] == 0)
                 and np.all(model.geom_solref[ids,0] == .0001)
-                and np.all(model.geom_solref[[collision,table],0] == .008)):
+                and np.all(model.geom_solref[support,0] == .008)):
             raise ValueError('Unrecognized LEAP contact parameters')
         model.geom_solref[ids,0] = .004
-        model.geom_solref[[collision,table],0] = .008 + .0001 - .004
+        model.geom_solref[support,0] = .008 + .0001 - .004
         missing = ~model.actuator_forcelimited.astype(bool)
         if not np.isfinite(leap_cap) or leap_cap <= 0:
             raise ValueError('LEAP needs a finite positive simulation effort limit')

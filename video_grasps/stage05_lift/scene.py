@@ -9,10 +9,12 @@ from grasp_retargeting.mesh_geometry import homogeneous
 
 
 class DotScene:
-    def __init__(self, scene_xml, *, radius_m, mass_kg, force_limit_n, friction):
+    def __init__(self, scene_xml, *, radius_m, mass_kg, force_limit_n, friction, torsion_m=0.):
         path = Path(scene_xml).resolve()
         src = ET.parse(path).getroot()
         mu = np.asarray(friction, dtype=float)
+        if not np.isfinite(torsion_m) or torsion_m < 0.:
+            raise ValueError('Expected a nonnegative torsional friction coefficient in metres')
         if (mu.ndim != 1 or not 2 <= len(mu) <= 5 or not np.isfinite(mu).all() or (mu < 0).any()
                 or not np.isfinite([radius_m, mass_kg, force_limit_n]).all() or min(radius_m, mass_kg, force_limit_n) <= 0):
             raise ValueError("Expected a positive radius, probe mass and force limit, and sliding friction per digit")
@@ -40,8 +42,10 @@ class DotScene:
         world = ET.SubElement(root, "worldbody")
         world.extend([obj, table])
         contact = ET.SubElement(root, "contact")
+        parts = [g.get('name') for g in obj.findall('geom')
+                 if g.get('name', '') == 'object_collision' or g.get('name', '').startswith('object_collision_')]
         for pair in src.findall("./contact/pair"):
-            if {pair.get("geom1"), pair.get("geom2")} == {"object_collision", "support_surface"}:
+            if any({pair.get("geom1"), pair.get("geom2")} == {part, "support_surface"} for part in parts):
                 contact.append(pair)
         actuators = ET.SubElement(root, "actuator")
         for i, coefficient in enumerate(mu):
@@ -54,9 +58,10 @@ class DotScene:
                               ctrlrange=f"{-force_limit_n} {force_limit_n}")
             ET.SubElement(body, "geom", name=tip, type="sphere", size=str(radius_m), mass=str(mass_kg),
                           condim="3", friction=f"{coefficient} 0 0", solref=".008 1", solimp=".9 .95 .001 .5 2")
-            ET.SubElement(contact, "pair", geom1="object_collision", geom2=tip, condim="3",
-                          friction=f"{coefficient} {coefficient} 0 0 0", solref=".008 1", solimp=".9 .95 .001 .5 2",
-                          margin="0", gap="0")
+            for part in parts:
+                ET.SubElement(contact, "pair", geom1=part, geom2=tip, condim="4" if torsion_m else "3",
+                              friction=f"{coefficient} {coefficient} {torsion_m} 0 0",
+                              solref=".008 1", solimp=".9 .95 .001 .5 2", margin="0", gap="0")
         self.model = model = mujoco.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"))
         self.count, self.force_limit_n = len(mu), force_limit_n
         self.q = np.array([[model.joint(f"tip_{i}_{axis}").qposadr[0] for axis in "xyz"] for i in range(len(mu))])

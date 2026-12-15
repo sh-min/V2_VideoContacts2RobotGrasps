@@ -9,7 +9,7 @@ if [[ ! -x .venv/bin/python ]]; then
     echo "Missing $PWD/.venv/bin/python. See README.md." >&2
     exit 1
 fi
-if [[ ${1:-} =~ ^(torque|full|ablation|physics|attention|recovery|recovery_batch|surface_batch)$ ]]; then
+if [[ ${1:-} =~ ^(torque|full|ablation|physics|attention|recovery|recovery_batch|surface_batch|experiments)$ ]]; then
     module=$1
     shift
     exec .venv/bin/python -m "video_grasps.compare.$module" "$@"

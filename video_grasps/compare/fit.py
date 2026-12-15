@@ -7,6 +7,7 @@ from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
 
 from ..stage05_lift.tabletop import write_tabletop
+from ..stage05_lift.contacts import collision_ids
 from ..stage06_robot_hand.dot_recording import set_free
 from ..stage06_robot_hand.measurements import native_contact_layout
 
@@ -48,6 +49,7 @@ def solve(model, demo, binding, targets):
     n = len(binding.finger_names)
     data = mj.MjData(model)
     _, _, obj, table, robot, pads = native_contact_layout(model, binding)
+    parts = collision_ids(model, obj)
     set_free(model, data, 'object_free', demo.pose)
     qadr = [model.joint(j).qposadr[0] for j in hand.joint_names]
     bodies = [model.body(b).id for b in binding.body_names]
@@ -80,14 +82,15 @@ def solve(model, demo, binding, targets):
         mj.mj_fwdPosition(model, data)
         gaps = np.full(n, .05)
         for g, slot in pads.items():
-            gaps[slot] = min(gaps[slot], mj.mj_geomDistance(model, data, g, obj, .05, None))
+            for part in parts:
+                gaps[slot] = min(gaps[slot], mj.mj_geomDistance(model, data, g, part, .05, None))
         # A stable residual dimension even as the contact manifold changes.
         violation = np.zeros(model.ngeom)
         for c in data.contact:
             a, b = int(c.geom1), int(c.geom2)
             if a not in robot and b not in robot:
                 continue
-            if obj in (a,b) and (a in pads or b in pads):
+            if (a in parts or b in parts) and (a in pads or b in pads):
                 continue
             k = a if a in robot else b
             violation[k] = max(violation[k], -c.dist)

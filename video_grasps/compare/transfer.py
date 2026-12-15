@@ -7,6 +7,7 @@ import numpy as np
 from ..files import digest, save_npz
 from ..kinematics import _allocation_tangent
 from ..stage05_lift import LiftCriteria
+from ..stage05_lift.contacts import collision_ids
 from ..stage05_lift.normal_lift import Settings, smooth
 from ..stage06_robot_hand.dot_recording import DotForceRecording, limit_wrist_damping
 from ..stage06_robot_hand.measurements import native_contact_layout
@@ -60,6 +61,7 @@ class Controller:
         self.trace = defaultdict(list)
         hand = binding.hand
         _, self.obj, self.collider, self.table, self.hands, self.pads = native_contact_layout(model, binding)
+        self.parts = collision_ids(model, self.collider)
         groups = hand.entry['finger_groups']
         self.slots = {model.body(b).id: i for i, group in enumerate(groups) for b in group['body_names']}
         self.bodies = [model.body(b).id for b in binding.body_names]
@@ -86,17 +88,17 @@ class Controller:
         local = np.empty(6)
         for j, c in enumerate(data.contact):
             a, b = int(c.geom1), int(c.geom2)
-            if self.collider not in (a,b):
+            if a not in self.parts and b not in self.parts:
                 if self.table in (a,b) and (a in self.hands or b in self.hands):
                     mj.mj_contactForce(model, data, j, local)
                     table_load += max(0.,local[0])
                 continue
-            other = a if b == self.collider else b
+            other = a if b in self.parts else b
             if other not in self.hands:
                 continue
             depth = max(depth, -c.dist)
             mj.mj_contactForce(model, data, j, local)
-            sign = 1. if b == self.collider else -1.
+            sign = 1. if b in self.parts else -1.
             axes = c.frame.reshape(3,3)
             f = sign*(local[:3] @ axes)
             force += f

@@ -26,6 +26,15 @@ bash run_compare.sh surface_batch --workers 4 --output runs/d_surface_reproducti
 
 접촉점은 손가락을 안내한다. 손가락이 물체에 닿으면 실제 지문면이 닿은 위치에서 힘을 제어한다. 손목은 미리 계산한 파지 자세 근처에서 출발하며, 벌린 손가락을 닫고 물체를 들어 올린다. 카메라에서 본 전체 팔 동작을 재현하는 실험과는 범위가 다르다.
 
+## D_surface 기준의 네 가지 후속 실험
+
+브랜치 `experiments/d-surface-ablation`에서 실행한다. [실험 설계와 지표](EXPERIMENTS.md)에 개별 명령, 파라미터와 판정 기준을 정리했다. 원래 실행 폴더 `runs/haco_d_surface_all_full`을 읽고 별도 폴더에 저장한다.
+
+```bash
+bash run_compare.sh experiments --plan
+bash run_compare.sh experiments --workers 4
+```
+
 ## V2에서 세 시연과 네 손 비교하기
 
 저장된 HRDexDB의 사과 0번, 레몬 1번, 선인장 1번을 사용한다. 각 영상에서 나온 물체 메시, 탁자에 정착한 자세, MANO와 HaCO의 접촉 기록은 네 손에 공통이다. 실험 폴더는 실행할 때마다 새로 만들어진다.

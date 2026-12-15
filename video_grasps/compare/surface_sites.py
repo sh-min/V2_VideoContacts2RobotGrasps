@@ -25,23 +25,29 @@ def face_samples(vertices, faces, planes, count):
     s = np.sqrt(u)
     bary = np.column_stack((1.-s, s*(1.-v), s*v))
     points = np.einsum('ij,ijk->ik', bary, triangles[tri])
+    return dict(point=points, normal=plane_normals(points, planes), tri=tri, bary=bary)
+
+
+def plane_normals(points, planes):
     # For a point inside a convex polytope the closest supporting plane has
     # the largest signed distance. This also handles reversed mesh windings.
     normals = np.empty_like(points)
     chunk = max(1, 1_000_000 // len(planes))
-    for start in range(0, count, chunk):
+    for start in range(0, len(points), chunk):
         sl = slice(start, start+chunk)
         signed = points[sl] @ planes[:, :3].T + planes[:, 3]
         normals[sl] = planes[signed.argmax(axis=1), :3]
-    return dict(point=points, normal=normals, tri=tri, bary=bary)
+    return normals
 
 
-def checked_sites(demo, placement, count):
+def checked_sites(demo, placement, count, *, normals_for=None):
     """Keep hull vertices as well. Actual sphere clearance replaces the 15 mm cutoff."""
     faces = face_samples(demo.vertices, demo.faces, demo.hull_planes, count)
     tri, bary = demo.hull_witnesses(np.arange(len(demo.hull_ids)))
     vertices = dict(point=demo.vertices[demo.hull_ids], normal=demo.normals, tri=tri, bary=bary)
     samples = {k: np.concatenate((v, faces[k])) for k, v in vertices.items()}
+    if normals_for is not None:
+        samples['normal'] = normals_for(samples['point'])
     samples['is_face'] = np.arange(len(samples['point'])) >= len(tri)
     return screen(samples, demo.vertices, demo.faces, placement)
 
@@ -62,10 +68,13 @@ def digit_pool(demo, sites, roles, weights, radius):
     return pool
 
 
-def select(demo, binding, placement, sites, config, pair):
+def select(demo, binding, placement, sites, config, pair, *, material_prior=None):
     """Rank a single surface shortlist using the frozen D model, before any lift."""
     weights = demo.variant_weights
-    _, anchors, prior = v2_pool(demo, binding, placement, weights=weights)
+    if material_prior is None:
+        _, anchors, prior = v2_pool(demo, binding, placement, weights=weights)
+    else:
+        anchors, prior = material_prior, dict(status='material_prior')
     face = sites['is_face']
     stats = dict(face_samples=int(face.sum()), hull_vertices=int((~face).sum()),
                  valid_faces=int(np.sum(face & (sites['reason'] == 'ok'))),
@@ -78,6 +87,9 @@ def select(demo, binding, placement, sites, config, pair):
     ix, costs, report = shortlist(pool, len(roles), placement.radius_m, placement.support,
                                   anchors=anchors, options=config['options'], budget=config['budget'])
     if ix is None:
+        if material_prior is not None:
+            # The legacy fallback assumes one convex body and would restore its normals.
+            return prior, None, dict(report, **stats)
         # A different shortlist can crowd out a valid vertex set. Fall back only
         # on geometric failure, without consulting any balance or lift outcomes.
         _, targets, original = recovery.select(demo, binding, placement, weights, config, pair)

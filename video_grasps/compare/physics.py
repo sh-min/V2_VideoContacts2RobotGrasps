@@ -55,7 +55,8 @@ def run_hand(root, demo, pair, chosen, folder, *, baseline, entries, mode, optio
     evaluate_sites(root, demo, pair, chosen, folder, binding, model, placement, prior, targets, report, mode)
 
 
-def evaluate_sites(root, demo, pair, chosen, folder, binding, model, placement, prior, targets, report, mode):
+def evaluate_sites(root, demo, pair, chosen, folder, binding, model, placement, prior, targets, report, mode,
+                   *, dot_options=None, frozen_folder=None):
     """Use identical reporting, fit, DOT search and transfer for every selector."""
     support = placement.support
     report.update(method=root.name, baseline=prior, com_m=support.com.tolist(),
@@ -78,8 +79,24 @@ def evaluate_sites(root, demo, pair, chosen, folder, binding, model, placement, 
         pair['stage'] = 'targets_ready'
         return
     if mode == 'full':
-        fit_targets(folder, model, demo, binding, targets, pair)
-    measure_dots(folder, model, demo, binding, targets, pair)
+        if frozen_folder is None:
+            fit_targets(folder, model, demo, binding, targets, pair)
+        else:
+            pair['stage'] = 'fit'
+            source = read(frozen_folder/'result.json')
+            if source['stage'] == 'fit':
+                pair.update(error=source['error'])
+                return
+            with np.load(frozen_folder/'targets.npz') as old:
+                if (str(old['trajectory_sha256']) != digest(frozen_folder/'fit.npz')
+                        or str(old['selection_sha256']) != digest(frozen_folder/'selection.json')
+                        or any(not np.array_equal(old[k], targets[k]) for k in (
+                            'point_object', 'normal_object', 'finger_names', 'geometry_sha256', 'model_sha256'))):
+                    raise ValueError('D_surface fit or targets changed')
+            shutil.copyfile(frozen_folder/'fit.npz', folder/'fit.npz')
+            targets['trajectory_sha256'] = digest(folder/'fit.npz')
+            pair['fit_max_mm'] = source['fit_max_mm']
+    measure_dots(folder, model, demo, binding, targets, pair, **(dot_options or {}))
     if mode == 'full':
         replay_hand(root, demo, pair, chosen, shared_only=True)
     else:

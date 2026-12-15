@@ -35,11 +35,11 @@ def fit_targets(folder, model, demo, binding, targets, row):
     return fit
 
 
-def measure_dots(folder, model, demo, binding, targets, row, *, check=False):
+def measure_dots(folder, model, demo, binding, targets, row, *, check=False, **options):
     save_npz(folder/'targets.npz', targets)
     row['stage'] = 'dot'
     with (folder/'dot.log').open('w') as log, redirect_stdout(log):
-        result = dot_search(folder, model, demo, targets, binding, check=check)
+        result = dot_search(folder, model, demo, targets, binding, check=check, **options)
     if check:
         row['stage'] = 'ready'
         return
@@ -75,7 +75,7 @@ def load_candidates(points, normals, com, thumb):
         yield np.full(count, 1.5)
 
 
-def dot_search(folder, model, demo, targets, binding, *, check=False):
+def dot_search(folder, model, demo, targets, binding, *, check=False, fixed_normal_n=None, torsion_m=0.):
     obj = model.body('object').id
     signature = object_fingerprint(model, model.geom('object_collision').id, model.geom('support_surface').id)
     inputs = folder/'scene.xml', targets, demo.vertices, signature
@@ -85,12 +85,14 @@ def dot_search(folder, model, demo, targets, binding, *, check=False):
     thumb = binding.hand.entry['human_fingers'].index(0)
     best = None
     trials = []
-    for i, loads in enumerate(load_candidates(points, normals, com, thumb)):
+    commands = (load_candidates(points, normals, com, thumb) if fixed_normal_n is None
+                else [np.full(len(points), fixed_normal_n, dtype=float)])
+    for i, loads in enumerate(commands):
         # Unselected trajectories are disposable. Results always go into a fresh run.
         with TemporaryDirectory(dir=folder) as temp:
             out = Path(temp)/'trial'
             run_prepared(folder, demo.folder, demo.pose_path, folder, check,
-                         inputs, out, normal_force_targets_n=loads, probe_alignment_m=.002)
+                         inputs, out, normal_force_targets_n=loads, probe_alignment_m=.002, torsion_m=torsion_m)
             if check:
                 return
             report = json.loads((out/'summary.json').read_text())

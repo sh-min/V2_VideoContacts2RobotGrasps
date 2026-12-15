@@ -6,7 +6,7 @@ import numpy as np
 from grasp_retargeting.mesh_geometry import homogeneous
 
 from ..files import save_npz
-from .contacts import measure_pad_contacts
+from .contacts import measure_pad_contacts, collision_ids
 from .evidence import LiftCriteria, LiftEvidence
 
 
@@ -20,6 +20,11 @@ def check_approach_phases(phases):
 
 def object_fingerprint(model, collision, table):
     """Identify the physical fruit/object and support across separately compiled dot and hand scenes."""
+    pieces = [_part_fingerprint(model, i, table) for i in collision_ids(model, collision)]
+    return pieces[0] if len(pieces) == 1 else hashlib.sha256(''.join(pieces).encode()).hexdigest()
+
+
+def _part_fingerprint(model, collision, table):
     obj = model.geom_bodyid[collision]
     signature = hashlib.sha256()
     fields = [model.opt.gravity, model.opt.timestep, model.body_mass[obj], model.body_ipos[obj], model.body_inertia[obj],
@@ -44,7 +49,8 @@ def object_fingerprint(model, collision, table):
 
 class DotLiftObserver:
     """Attach to an already initialized, free-object MuJoCo dot scene and call observe at every physics endpoint."""
-    def __init__(self, model, data, targets, support_vertices, *, start_mode, pad_points_local_m, criteria=LiftCriteria()):
+    def __init__(self, model, data, targets, support_vertices, *, start_mode, pad_points_local_m,
+                 criteria=LiftCriteria(), torsional=False):
         self.model, self.data = model, data
         self.criteria = criteria
         if data.time != 0:
@@ -58,6 +64,8 @@ class DotLiftObserver:
         count = len(self.source["finger_names"])
         self.obj = model.body("object").id
         self.collision = model.geom("object_collision").id
+        self.parts = collision_ids(model, self.collision)
+        self.torsional = torsional
         self.table = model.geom("support_surface").id
         self.source["physical_object_sha256"] = object_fingerprint(model, self.collision, self.table)
         self.tip_bodies = [model.body(f"tip_{i}").id for i in range(count)]
@@ -97,6 +105,7 @@ class DotLiftObserver:
         rot = d.xmat[self.obj].reshape(3, 3)
         anchors = self.source["point_object"] @ rot.T + d.xpos[self.obj]
         reading = measure_pad_contacts(m, d, self.collision, self.table, self.geometry_slots, anchors,
+                                      parts=self.parts, torsional=self.torsional,
                                       precision_m=s.contact_tolerance_m, standard_m=s.contact_tolerance_m)
         clean = max(reading.tip_table.max(), reading.tip_tip.max()) < s.contact_threshold_n
         bottom = self._bottom()

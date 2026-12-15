@@ -5,6 +5,7 @@ import numpy as np
 from ..stage03_surface_targets.dot_sets import Support
 from ..stage04_approach.surface_fit import MESH_REGISTRATION_M
 from ..stage05_lift import DotScene, LiftCriteria
+from ..stage05_lift.contacts import collision_ids
 from ..stage05_lift.normal_lift import Settings
 
 
@@ -13,7 +14,7 @@ class DotPlacement:
     alignment_m = MESH_REGISTRATION_M
     tolerance_m = 1.e-5
 
-    def __init__(self, xml, demo):
+    def __init__(self, xml, demo, *, check_surface_gap=False):
         settings = Settings()
         scene = DotScene(xml, radius_m=self.radius_m, mass_kg=settings.probe_mass_kg,
                          force_limit_n=settings.force_limit_n, friction=[settings.sliding_friction]*2)
@@ -21,6 +22,8 @@ class DotPlacement:
         model, pose = scene.model, demo.pose
         self._model, self._data, self._pose = model, scene.data, pose
         self._object = model.geom('object_collision').id
+        self._parts = collision_ids(model, self._object)
+        self._check_surface_gap = check_surface_gap or len(self._parts) > 1
         self._table = model.geom('support_surface').id
         self._probe = model.geom('tip_0').id
         body = model.body('object')
@@ -34,10 +37,19 @@ class DotPlacement:
     def _distances(self, centers, geom):
         world = centers @ self._pose[:3, :3].T + self._pose[:3, 3]
         position = self._data.geom_xpos[self._probe]
-        gaps = np.empty(len(world))
-        for i, xyz in enumerate(world):
-            position[:] = xyz
-            gaps[i] = mujoco.mj_geomDistance(self._model, self._data, geom, self._probe, 1., None)
+        parts = self._parts if geom == self._object else (geom,)
+        gaps = np.ones(len(world))
+        for part in parts:
+            ids = range(len(world))
+            if len(parts) > 1:
+                # Broad phase in the local axis-aligned box of this collision part.
+                center, extent = self._model.geom_aabb[part].reshape(2, 3)
+                local = (world-self._data.geom_xpos[part]) @ self._data.geom_xmat[part].reshape(3, 3)
+                ids = np.flatnonzero((np.abs(local-center) <= extent+self.radius_m+self.alignment_m).all(1))
+            for i in ids:
+                position[:] = world[i]
+                value = mujoco.mj_geomDistance(self._model, self._data, part, self._probe, 1., None)
+                gaps[i] = np.minimum(gaps[i], value)
         if not np.isfinite(gaps).all():
             raise ValueError('Invalid sphere clearance from MuJoCo')
         return gaps
@@ -74,6 +86,9 @@ class DotPlacement:
         table = np.full(len(centers), np.nan)
         table[clear] = self._distances(centers[clear], self._table)
         valid = clear & (table >= -self.tolerance_m)
+        if self._check_surface_gap:
+            # CoACD may shrink away from the material surface even with one part.
+            valid &= initial <= self.alignment_m
         offsets[~valid] = np.nan
         centers[~valid] = np.nan
         return dict(valid=valid, gap_m=initial, gap_limit_m=limit, offset_m=offsets,

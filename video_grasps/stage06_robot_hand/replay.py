@@ -8,6 +8,7 @@ from grasp_retargeting.native_hands import NativeHand
 from ..files import digest
 from ..stage02_fingertips import bind_pads
 from ..stage05_lift import LiftCriteria, LiftEvidence
+from ..stage05_lift.contacts import collision_ids
 from ..stage05_lift.episode import check_approach_phases, object_fingerprint
 from ..kinematics import DotIKSettings, fit_dot_trajectory
 from .measurements import (HINGE_TOLERANCE_RAD, PENETRATION_TOLERANCE_M, SLIDE_TOLERANCE_M,
@@ -26,6 +27,7 @@ def run_native_hand_replay(config, initial_object_pose, *, path, support_vertice
         raise ValueError("The trajectory and scene must use the same native hand")
     finger_names = binding.finger_names
     root, obj, collision, table, hands, pads = native_contact_layout(model, binding)
+    parts = collision_ids(model, collision)
     if object_fingerprint(model, collision, table) != physical_object_sha256:
         raise ValueError("The native scene object or table differs from the measured dot lift")
     flags = mujoco.mjtDisableBit
@@ -115,7 +117,8 @@ def run_native_hand_replay(config, initial_object_pose, *, path, support_vertice
         rot = data.xmat[obj].reshape(3, 3)
         frame_sites = sites if target_at_time is None else target_at_time(t)[0]
         anchors = frame_sites @ rot.T + data.xpos[obj]
-        contacts = _contacts(model, data, collision, table, hands, pads, anchors, criteria.contact_tolerance_m)
+        contacts = _contacts(model, data, collision, table, hands, pads, anchors, criteria.contact_tolerance_m,
+                             parts=parts)
         bottom = float((vertices @ rot[2]).min() + data.xpos[obj, 2] - table_z)
         depths = np.array([contacts["table_depth"], contacts["self_depth"], contacts["object_depth"]])
         _, joint_ok = _kinematic_limits(data.qpos[qadr], lo, hi, limited, tol, depths)

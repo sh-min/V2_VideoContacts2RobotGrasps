@@ -15,6 +15,7 @@ dependencies = [
 
 [project.optional-dependencies]
 policy = ["torch>=2"]
+experiments = ["torch>=2", "coacd==1.0.14", "point-cloud-utils==0.34.0"]
 
 [tool.setuptools.packages.find]
 include = ["video_grasps*"]

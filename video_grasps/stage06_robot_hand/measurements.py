@@ -103,14 +103,16 @@ def native_contact_layout(model, binding):
     return root, obj, collision, table, hands, pads
 
 
-def _contacts(model, data, object_geom, table, hands, pads, anchors, tolerance):
+def _contacts(model, data, object_geom, table, hands, pads, anchors, tolerance, *, parts=None):
+    if parts is None:
+        parts = (object_geom,)
     matched = np.zeros(len(anchors))
     table_n = matched_up = hand_table_n = 0.
     table_depth = object_depth = self_depth = 0.
     local = np.empty(6)
     for i, c in enumerate(data.contact[:data.ncon]):
         a, b = int(c.geom1), int(c.geom2)
-        if object_geom not in (a, b):
+        if a not in parts and b not in parts:
             if a in hands and b in hands:
                 self_depth = max(self_depth, -float(c.dist))
             if (a == table and b in hands) or (b == table and a in hands):
@@ -118,7 +120,7 @@ def _contacts(model, data, object_geom, table, hands, pads, anchors, tolerance):
                 mujoco.mj_contactForce(model, data, i, local)
                 hand_table_n += max(0., float(local[0]))
             continue
-        other = a if b == object_geom else b
+        other = a if b in parts else b
         mujoco.mj_contactForce(model, data, i, local)
         compression = max(0., float(local[0]))
         if other == table:
@@ -128,7 +130,7 @@ def _contacts(model, data, object_geom, table, hands, pads, anchors, tolerance):
         slot = pads.get(other)
         if compression and slot is not None and np.linalg.norm(c.pos - anchors[slot]) <= tolerance:
             # MuJoCo returns force on geom2, expressed in the row-wise contact frame.
-            sign = 1. if b == object_geom else -1.
+            sign = 1. if b in parts else -1.
             matched[slot] += compression
             matched_up += sign * float(local[:3] @ c.frame.reshape(3, 3)[:, 2])
     return dict(matched=matched, table_n=table_n, matched_up=matched_up, hand_table_n=hand_table_n,
