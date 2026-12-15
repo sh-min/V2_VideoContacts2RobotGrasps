@@ -129,6 +129,55 @@ class Experiments(unittest.TestCase):
         result = placement.check([[.03,0,0],[.034,0,0]], [[1.,0,0],[1.,0,0]])
         self.assertEqual(result['valid'].tolist(), [True, False])
 
+    def test_invalid_barycentrics_retry_only_failed_rows_and_restore_face_ids(self):
+        vertices = np.eye(3)
+        faces = np.array([[0,0,1], [0,1,2]])
+        queries = np.array([[.1,.2,.7],[.25,.5,.25]])
+        for signed, function in [(True, 'signed_distance_to_mesh'), (False, 'closest_points_on_mesh')]:
+            with self.subTest(signed=signed):
+                first = (np.array([.11,.02]), np.array([1,0]),
+                         np.array([[.1,.2,.7], [np.nan]*3]))
+                retry = (np.array([-.03 if signed else .03]), np.array([0]), queries[1:])
+                with patch('point_cloud_utils.'+function, side_effect=[first,retry]) as query:
+                    sites, ids, weights, distances = decomposition.closest(
+                        queries, vertices, faces, signed=signed)
+                self.assertEqual(query.call_count, 2)
+                np.testing.assert_array_equal(query.call_args.args[0], queries[1:])
+                np.testing.assert_array_equal(query.call_args.args[2], faces[1:])
+                np.testing.assert_array_equal(ids, [1,1])
+                np.testing.assert_allclose(sites, queries)
+                np.testing.assert_allclose(weights, queries)
+                np.testing.assert_array_equal(distances, [.11, -.03 if signed else .03])
+
+    def test_projection_does_not_silently_accept_a_broken_mesh(self):
+        invalid = (np.array([.01]), np.array([0]), np.full((1,3), np.nan))
+        with patch('point_cloud_utils.closest_points_on_mesh', return_value=invalid):
+            with self.assertRaisesRegex(ValueError, 'No nondegenerate'):
+                decomposition.closest([[0.,0.,0.]], np.eye(3), [[0,0,1]])
+            with self.assertRaisesRegex(ValueError, 'after removing'):
+                decomposition.closest([[0.,0.,0.]], np.eye(3), [[0,0,1],[0,1,2]])
+
+    def test_compatible_resume_is_read_only_in_plan_and_backed_up_on_resume(self):
+        pins = read(Path(suite.__file__).with_name('mesh_retry.json'))
+        old = dict(code={**pins['before'], 'compare/study.py':'unchanged'}, methods=['coacd'])
+        new = dict(code={**pins['after'], 'compare/study.py':'unchanged'}, methods=['coacd'])
+        config = self.folder/'config.json'
+        backup = self.folder/'config.before-mesh-retry.json'
+        checkpoint(config,old)
+        suite.resume_config(self.folder,new,check_only=True)
+        self.assertEqual(read(config), old)
+        self.assertFalse(backup.exists())
+        for changed in [dict(new, methods=['force']),
+                        dict(new,code={**new['code'], 'compare/study.py':'unknown'}),
+                        dict(new,code={**new['code'], 'compare/decomposition.py':'unknown'})]:
+            with self.assertRaisesRegex(SystemExit, 'same inputs'):
+                suite.resume_config(self.folder,changed,check_only=False)
+        self.assertFalse(backup.exists())
+        suite.resume_config(self.folder,new,check_only=False)
+        suite.resume_config(self.folder,new,check_only=False)
+        self.assertEqual(read(config), new)
+        self.assertEqual(read(backup), old)
+
     @unittest.skipUnless((MODELS/'leap_hand').exists(), 'Requires LEAP model')
     def test_native_compound_scene_and_leap_actuation(self):
         demo = trimesh.creation.box(extents=(.06,.06,.06))

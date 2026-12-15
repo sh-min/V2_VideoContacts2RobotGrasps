@@ -9,6 +9,7 @@ from importlib.metadata import version
 from multiprocessing import get_context
 from pathlib import Path
 import shutil
+import traceback
 
 import mujoco
 import numpy as np
@@ -195,6 +196,12 @@ def run_hand(root, demo, pair, chosen, folder, *, config, spec):
                 pair['motor_saturation_fraction'] = float((motors >= placement.support.limit_n-1.e-6).mean())
 
 
+def needs_retry(pair):
+    # Failing to find a collision-free start is an evaluated outcome.
+    return bool(pair.get('error')) and not (
+        pair['stage'] == 'fit' and pair['error'] == recovery_batch.FIT_FAILURE)
+
+
 def run_group(root, config, label, item, hands):
     spec = config['methods'][label]
     dest = root/label
@@ -202,7 +209,7 @@ def run_group(root, config, label, item, hands):
         file = dest/item['case']/f'{n}f/result.json'
         if file.is_file():
             pair = read(file)
-            if pair.get('error') and not (pair['stage'] == 'fit' and pair['error'] == recovery_batch.FIT_FAILURE):
+            if needs_retry(pair):
                 file.rename(file.with_name('failed_result.json'))
     return episode(Path(config['baseline']), dest, item, dict(shared=config['shared_alpha']), hands=hands,
                    load_demo=partial(load_demo, config=config, spec=spec),
@@ -214,7 +221,7 @@ def cohort(previous, spec):
 
 
 def result(root, label, pair, old, mode):
-    if pair.get('error') and not (pair['stage'] == 'fit' and pair['error'] == recovery_batch.FIT_FAILURE):
+    if needs_retry(pair):
         raise RuntimeError(f"{label} {pair['case']} {pair['fingers']}F {pair['error']}")
     if any(pair[k] != old[k] for k in ('case','fingers','object','episode','hand','split')):
         raise ValueError('Unmatched checkpoint')
@@ -329,11 +336,20 @@ def evaluate(root, config, previous, jobs, workers):
     expected = sum(len(hands) for _,_,hands in jobs)
     done = 0
     with ProcessPoolExecutor(max_workers=workers, mp_context=get_context('spawn')) as pool:
-        tasks = {pool.submit(run_group, root, config, m, it, hands):m for m,it,hands in jobs}
+        tasks = {pool.submit(run_group, root, config, m, it, hands):(m, it['case']) for m,it,hands in jobs}
         try:
             for future in as_completed(tasks):
-                method = tasks[future]
-                for pair in future.result():
+                method, case = tasks[future]
+                try:
+                    pairs = future.result()
+                except Exception as exc:
+                    # Input projection runs before the per-hand error handler.
+                    log = root/method/case/'group_error.log'
+                    log.parent.mkdir(parents=True, exist_ok=True)
+                    with log.open('a', encoding='utf-8') as stream:
+                        traceback.print_exc(file=stream)
+                    raise RuntimeError(f'{method} {case} failed, see {log}') from exc
+                for pair in pairs:
                     key = pair['case'], pair['fingers']
                     if key in current[method]:
                         raise ValueError(f'Duplicate {method} trial for {key}')
@@ -345,6 +361,29 @@ def evaluate(root, config, previous, jobs, workers):
                 future.cancel()
             raise
     publish(root, config, previous, current)
+
+
+def resume_config(root, config, *, check_only):
+    """Permit only the pinned projection repair for runs from cee2bc6."""
+    path = root/'config.json'
+    if not path.is_file():
+        raise SystemExit('Missing config.json for resume')
+    saved = read(path)
+    if saved == config:
+        return
+    migration = read(Path(__file__).with_name('mesh_retry.json'))
+    expected = dict(config, code={**config['code'], **migration['before']})
+    if (saved != expected or set(migration['before']) != set(migration['after'])
+            or any(config['code'].get(k) != sha for k, sha in migration['after'].items())):
+        raise SystemExit('Resume requires the same inputs, code and settings')
+    print('Compatible mesh projection fix. Existing results will be reused.', flush=True)
+    if not check_only:
+        backup = root/'config.before-mesh-retry.json'
+        if backup.exists() and read(backup) != saved:
+            raise SystemExit('Unexpected pre-repair configuration backup')
+        if not backup.exists():
+            checkpoint(backup, saved)
+        checkpoint(path, config)
 
 
 def arguments(argv=None):
@@ -379,8 +418,22 @@ def main():
         rows = cohort(previous, spec)
         n = sum(r['stage'] != 'input' for r in rows.values())
         print(f'{label}  {len(rows)} paired cases, {n} eligible, {len(rows)-n} blocked')
-    print(f"{sum(len(hands) for _,_,hands in jobs)} eligible trials, {config['mode']}", flush=True)
+    total = sum(len(hands) for _,_,hands in jobs)
+    print(f"{total} eligible trials, {config['mode']}", flush=True)
     if args.plan:
+        if args.resume:
+            resume_config(root, config, check_only=True)
+            saved = 0
+            for label, item, hands in jobs:
+                for n in hands:
+                    path = root/label/item['case']/f'{n}f/result.json'
+                    if path.is_file():
+                        pair = read(path)
+                        if needs_retry(pair):
+                            continue
+                        result(root, label, pair, previous[item['case'], n], config['mode'])
+                        saved += 1
+            print(f'{saved} reusable checkpoints, {total-saved} pending')
         return
     original = read(args.reference/'config.json')
     inputs = [config['control'], config['reference'], *(original[k] for k in ('baseline','control','batch'))]
@@ -390,11 +443,13 @@ def main():
         if root.exists():
             raise SystemExit('Use --resume or a fresh --output')
         root.mkdir(parents=True)
-    elif not (root/'config.json').is_file() or read(root/'config.json') != config:
-        raise SystemExit('Resume requires the same inputs, code and settings')
+    elif not root.is_dir():
+        raise SystemExit('Missing output directory for resume')
     with (root/'.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if not args.resume:
+        if args.resume:
+            resume_config(root, config, check_only=False)
+        else:
             checkpoint(root/'config.json', config)
         evaluate(root, config, previous, jobs, args.workers)
 

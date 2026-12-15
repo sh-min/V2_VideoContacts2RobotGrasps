@@ -20,11 +20,16 @@ bash run_compare.sh experiments --plan
 bash run_compare.sh experiments --workers 4
 ```
 
-기본 출력은 `runs/d_surface_v1_all_full/`이다. 실행을 중단했다면 아래 명령으로 완료된 시연과 손을 건너뛴다. 소스, 패키지 버전, 기준 입력 또는 설정을 변경했다면 새 `--output`을 지정한다.
+기본 출력은 `runs/d_surface_v1_all_full/`이다. 중단 후 첫 번째 명령으로 재사용 가능한 결과와 남은 건수를 읽기 전용으로 확인한다. 두 번째 명령으로 완료된 시연과 손을 건너뛰고 이어서 실행한다.
 
 ```bash
+bash run_compare.sh experiments --workers 4 --resume --plan
 bash run_compare.sh experiments --workers 4 --resume
 ```
+
+면적이 0인 삼각형 때문에 최근접점의 좌표가 유효하지 않으면 해당 관측만 유효한 면에 다시 투영한다. 기존 삼각형 번호와 정상 관측은 유지한다. 재투영에도 실패하면 해당 시연의 `group_error.log`에 예외를 남긴다.
+
+커밋 `cee2bc6`에서 시작한 실행은 이 수정에 한해 [파일 해시](video_grasps/compare/mesh_retry.json)를 대조한 후 재개할 수 있다. 재개 시 이전 설정을 `config.before-mesh-retry.json`으로 보존한다. 그 밖에 소스, 패키지 버전, 기준 입력 또는 설정이 바뀌었다면 새 `--output`을 지정한다.
 
 물체와 손을 제한하거나, 인양 없이 DOT 배치와 정적 평형만 평가할 수도 있다.
 

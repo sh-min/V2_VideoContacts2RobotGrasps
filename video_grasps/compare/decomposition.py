@@ -73,18 +73,40 @@ def closest(points, vertices, faces, *, signed=False):
     """Return original face witnesses with bounded roundoff at edges."""
     import point_cloud_utils as pcu
     query = pcu.signed_distance_to_mesh if signed else pcu.closest_points_on_mesh
-    distances, ids, bary = query(np.ascontiguousarray(points, np.float64),
-                                 np.ascontiguousarray(vertices, np.float64),
-                                 np.ascontiguousarray(faces, np.int32))
-    ids, bary = np.asarray(ids).reshape(-1), np.asarray(bary).reshape(-1, 3)
-    if (len(ids) != len(points) or np.any(ids < 0) or np.any(ids >= len(faces))
-            or not np.isfinite(bary).all() or not np.isfinite(distances).all()
-            or np.any(bary < -1.e-5) or not np.allclose(bary.sum(1), 1., atol=1.e-5)):
-        raise ValueError('Invalid closest mesh witnesses')
+    points = np.ascontiguousarray(points, np.float64)
+    vertices = np.ascontiguousarray(vertices, np.float64)
+    faces = np.ascontiguousarray(faces, np.int32)
+
+    def project(samples, triangles):
+        distances, ids, bary = query(samples, vertices, triangles)
+        distances = np.asarray(distances).reshape(-1)
+        ids, bary = np.asarray(ids).reshape(-1), np.asarray(bary).reshape(-1, 3)
+        if (not len(samples) == len(ids) == len(distances) == len(bary)
+                or np.any(ids < 0) or np.any(ids >= len(triangles))):
+            raise ValueError('Invalid closest mesh face indices')
+        valid = (np.isfinite(distances) & np.isfinite(bary).all(1)
+                 & (bary >= -1.e-5).all(1) & np.isclose(bary.sum(1), 1., atol=1.e-5))
+        return distances, ids, bary, valid
+
+    distances, ids, bary, valid = project(points, faces)
+    if not valid.all():
+        # A repeated vertex can yield a finite signed distance but undefined
+        # barycentric coordinates. Keep every previously valid query unchanged.
+        a, b, c = vertices[faces].transpose(1, 0, 2)
+        area2 = np.linalg.norm(np.cross(b-a, c-a), axis=1)
+        usable = np.flatnonzero(np.isfinite(area2) & (area2 > 0.))
+        if not len(usable):
+            raise ValueError('No nondegenerate triangle for mesh projection')
+        if len(usable) == len(faces):
+            raise ValueError('Invalid closest mesh witnesses on nondegenerate faces')
+        d, idx, weights, ok = project(points[~valid], faces[usable])
+        if not ok.all():
+            raise ValueError('Invalid closest mesh witnesses after removing degenerate faces')
+        distances[~valid], ids[~valid], bary[~valid] = d, usable[idx], weights
     bary = np.clip(bary, 0., 1.)
     bary /= bary.sum(axis=1, keepdims=True)
     sites = np.einsum('ij,ijk->ik', bary, vertices[faces[ids]])
-    return sites, ids, bary, np.asarray(distances).reshape(-1)
+    return sites, ids, bary, distances
 
 
 def part_normals(parts, points):
