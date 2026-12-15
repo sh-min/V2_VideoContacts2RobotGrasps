@@ -60,6 +60,13 @@ def prepare_tabletop(run, output, *, object_mass_kg, object_friction, support_fr
             or faces.ndim != 2 or faces.shape[1] != 3 or not len(faces) or faces.dtype.kind not in "iu"
             or np.any(faces < 0) or np.any(faces >= len(vertices))):
         raise ValueError("Expected the video object's vertices in metres and original triangular faces")
+    return write_tabletop(entry, vertices, faces, output, object_mass_kg=object_mass_kg,
+                          friction=mus, table_z_m=table_z_m, timestep_s=timestep_s)
+
+
+def write_tabletop(entry, vertices, faces, output, *, object_mass_kg, friction, table_z_m, timestep_s, impratio=None):
+    """Compose a verified hand and object, including hands without a Stage 1 trajectory."""
+    mus = np.asarray(friction, dtype=float)
     surface = trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
     root = _native_xml(entry)
     option = root.find("option")
@@ -67,6 +74,8 @@ def prepare_tabletop(run, output, *, object_mass_kg, object_friction, support_fr
         option = ET.SubElement(root, "option")
     option.attrib.update(timestep=str(timestep_s), gravity="0 0 -9.81", integrator="implicitfast", cone="elliptic",
                          iterations="60")
+    if impratio is not None:
+        option.set("impratio", str(impratio))
     world = root.find("worldbody")
     bodies = list(world.findall("body"))
     wrist = ET.SubElement(world, "body", name="robot_root")

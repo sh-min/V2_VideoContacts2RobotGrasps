@@ -19,7 +19,8 @@ def run_native_hand_replay(config, initial_object_pose, *, path, support_vertice
                            binding, physical_object_sha256, criteria=LiftCriteria(), on_frame=None,
                            control_filter=None, start_mode="from_approach", target_at_time=None,
                            include_release=False, wrist_filter=None, reset_actuator_controls=None,
-                           compensate_wrist_gravity=False, grasp_only=False):
+                           compensate_wrist_gravity=False, grasp_only=False, substeps=1,
+                           configure_actuation=None):
     model = mujoco.MjModel.from_xml_path(str(Path(config["prepared"]) / "scene.xml"))
     if binding.hand.name != config["embodiment"] or path.joint_names != tuple(binding.hand.joint_names):
         raise ValueError("The trajectory and scene must use the same native hand")
@@ -60,7 +61,14 @@ def run_native_hand_replay(config, initial_object_pose, *, path, support_vertice
             or set(aids) != set(range(model.nu)) or any(model.jnt_type[j] != mujoco.mjtJoint.mjJNT_FREE for j in free)
             or model.jnt_bodyid[model.joint("object_free").id] != obj or model.jnt_bodyid[model.joint("robot_free").id] != root):
         raise ValueError("The fitted commands must address exactly the native robot joints and actuators")
+    # The scene clock is the command / observation clock. Integrate substeps with
+    # a held command, keeping observations and hold criteria on the original clock.
     dt = float(model.opt.timestep)
+    if type(substeps) is not int or substeps < 1:
+        raise ValueError("Expected a positive number of physics substeps")
+    if configure_actuation is not None:
+        configure_actuation(model, binding, hands, collision, table)
+    model.opt.timestep = dt / substeps
     data = mujoco.MjData(model)
     first = path.sample(0.)
     qadr = model.jnt_qposadr[jids]
@@ -143,12 +151,18 @@ def run_native_hand_replay(config, initial_object_pose, *, path, support_vertice
             data.ctrl[aids] = cmd.controls
         else:
             filtered = np.asarray(control_filter(model, data, cmd.controls), dtype=float)
+            # A controller may switch from position to motor units after approach.
+            if configure_actuation is not None:
+                lower, upper = model.actuator_ctrlrange[aids].T
             if (filtered.shape != lower.shape or not np.isfinite(filtered).all()
                     or np.any(filtered < lower - 1e-8) or np.any(filtered > upper + 1e-8)):
                 raise ValueError("Feedback control exceeds native actuator bounds")
             data.ctrl[aids] = filtered
         previous = wrist
-        mujoco.mj_step(model, data)
+        if substeps == 1:
+            mujoco.mj_step(model, data)
+        else:
+            mujoco.mj_step(model, data, nstep=substeps)
         mujoco.mj_forward(model, data)
     return dict(hold.report(), physical_mode="native_hand", first_invalid_time_s=first_invalid)
 

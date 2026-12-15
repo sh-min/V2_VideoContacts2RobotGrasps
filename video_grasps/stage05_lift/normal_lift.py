@@ -143,6 +143,7 @@ def run_prepared(case, source, pose_path, output_root, check_inputs, inputs, out
         values = dict(object_position_world_m=d.xpos[observer.obj], object_rotation_world=d.xmat[observer.obj].reshape(3,3),
                       probe_centers_world_m=d.qpos[scene.q], probe_goal_world_m=goal, motor_force_world_n=d.ctrl.reshape(-1,3),
                       contact_force_on_object_world_n=reading.forces, assigned_load_n=reading.precise_loads,
+                      contact_moment_on_object_world_nm=reading.wrench[3:],
                       assigned_upward_n=reading.precise_upward, table_normal_n=reading.table_force,
                       probe_table_load_n=reading.tip_table, probe_probe_load_n=reading.tip_tip,
                       contact_error_m=reading.errors, normal_load_n=reading.loads, qpos=d.qpos, qvel=d.qvel,

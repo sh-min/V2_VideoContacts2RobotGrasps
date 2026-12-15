@@ -1,0 +1,212 @@
+{
+  "baseline": "runs/full_alpha",
+  "linkage_sha256": "45e13757811b436b5709e4e13885ddfdcb55c3db97ba2ec7c5b9c950565c83f8",
+  "shared_alpha": 0.25,
+  "weight": 1.0,
+  "options": 6,
+  "budget": 24,
+  "torch": "2.7.1+cpu",
+  "mujoco": "3.3.7",
+  "mode": "full",
+  "object_folds": {
+    "container_pink": 0,
+    "cactus": 1,
+    "frog_cup": 2,
+    "ceramic_elephant_jug": 3,
+    "blue_alarm": 4,
+    "fruit_cutter_green": 0,
+    "pink_clock": 1,
+    "pringles_small": 2,
+    "beige_brush": 3,
+    "pastel_blue_cup": 4,
+    "attached_container": 0,
+    "wood_organizer": 1,
+    "cactus2": 2,
+    "yellow_plastic_glass": 3,
+    "box_pink": 4,
+    "balloon_whisk": 0,
+    "thermo_clock": 1,
+    "plant_pot": 2,
+    "lemon_squeezer": 3,
+    "spam_can": 4,
+    "blue_vase": 0,
+    "apple": 1,
+    "clock": 2,
+    "green_soap_dispenser": 3,
+    "large_peg": 4,
+    "metal_scoop_big": 0,
+    "white_hand_shower": 1,
+    "organizer_beige": 2,
+    "tennis_ball": 3,
+    "black_kitchen_roll_holder": 4,
+    "orange": 0,
+    "wood_dish_rack": 1,
+    "bamboo_box": 2,
+    "standing_frame": 3,
+    "frame_red": 4,
+    "spicemill": 0,
+    "washing_brush": 1,
+    "coffee_tin": 2,
+    "fruit_cutter_base": 3,
+    "french_mustard": 4,
+    "circular_frying_pan": 0,
+    "pepper_tuna": 1,
+    "mug_holder": 2,
+    "pingpong": 3,
+    "white_candle_holder": 4,
+    "rectangular_frying_pan": 0,
+    "metal_scoop_small": 1,
+    "jja_ramen": 2,
+    "baseball": 3,
+    "green_attached_container": 4,
+    "book": 0,
+    "soaptray": 1,
+    "plastic_elephant_jug": 2,
+    "lilac_food_container": 3,
+    "white_pen_cup": 4,
+    "lemon": 0,
+    "baby_beaker": 1,
+    "frog_bowl": 2,
+    "icecream_scoop": 3,
+    "bamboo_basket": 4,
+    "potato_masher": 0,
+    "green_cactus_vase": 1,
+    "brown_ramen": 2,
+    "work_lamp": 3,
+    "banana": 4,
+    "yellow_funnel": 0,
+    "tea_case": 1,
+    "scotch_tape": 2,
+    "clothes_hanger": 3,
+    "grey_pot": 4,
+    "brass_pot": 0,
+    "saucepan": 1,
+    "light_green_basket": 2,
+    "yellow_wash_tub": 3,
+    "servingbowl_small": 4,
+    "cactus3": 0,
+    "white_soap_dish": 1,
+    "spray_bottle": 2,
+    "pastel_light_green_bowl": 3,
+    "donut": 4,
+    "wipe": 0,
+    "toothbrush_holder": 1,
+    "knife_sharpener": 2,
+    "smallbowl": 3,
+    "black_holder_with_handle": 4,
+    "meat_thermometer": 0,
+    "colander_green": 1,
+    "screwdriver": 2,
+    "washing_brush2": 3,
+    "metal_measuring_flask": 4,
+    "wateringcan": 0,
+    "lotion": 1,
+    "white_wood_handle_watering_can": 2,
+    "frame_oak": 3
+  },
+  "reference": "runs/attention_full",
+  "reference_summary": "a305dd9caef38cceca5cf4ded37e9900467e97799d2792e29baa180ad344c5a1",
+  "reference_manifest": "beec55d5ffe92cb5fd3a7450b5d1bc0e87371b182aecb5ee54bf17438294ceb7",
+  "runner": "2beac41e8763d5d02d99c0141bb7ddaa54cef42f9aa9cbb50bd12136f1c152ef",
+  "control": "runs/recovery_abcd_all_full",
+  "control_summary": "d198292c9d8b3acd11a05d815095dabc08c96ea8fb20f70e3aa16de791182263",
+  "control_config": "3ece10547b60d59907d3328f7ef20e86898b612a63bde817fad673d6f7db928d",
+  "methods": {
+    "D_surface": "soft_fusion"
+  },
+  "failed_only": false,
+  "samples": 2048,
+  "batch": "../VideoContacts2RobotGrasps/runs/hrdex_at_contact_hold_rga4772g",
+  "manifest": "3da823aaca6e7dc0a93d3db5b08d1d2ffb9705576b95fb84bf1d49db9e4b2a83",
+  "blocked_inputs": {
+    "baseball/0": {
+      "geometry.npz": "7bbcc9995ba6ae1960c6db1736bb199edb31f70f8c53ec3428e76ce03bf4eba2",
+      "haco_reference.npz": "c5b2570691c6e5fcd1f159d091b6fb808ffa746c875362a60f006c43c96b60ab",
+      "initial_object_pose_world.npy": "f3c4d7d28373ec2223eccf9498689d4cd512cced449b83cbec2e1a5d014f01e4"
+    },
+    "lemon/0": {
+      "geometry.npz": "e1c58db1a785f96e8707daf3c36f1456cf506778cd9c7ec8860443496a0baa0a",
+      "haco_reference.npz": "4275d16e374ff23ca77e22c5b0c513e39ad3766fe74f603ef2c3b7c1c1a0d8d9",
+      "initial_object_pose_world.npy": "8664d308954e3ae1f8ba16ec2dcf5224c1ffaca0954d347a00c593f08fbebe11"
+    },
+    "orange/0": {
+      "geometry.npz": "c351ee98b32913858d94a0e1230af05ca3817ea44521dca9ad0637abfd2f7fff",
+      "haco_reference.npz": "e240b11c75b24c694f67f62002cfb09641f67fe6309e0ccd687cbd0aab59c577",
+      "initial_object_pose_world.npy": "bf4ee489b93b8b128ff0dace1e92a1be1c6a0ee75d07482ff9ce9cb2f1c679f1"
+    },
+    "pingpong/0": {
+      "geometry.npz": "52d9441d688d1176ef585a8fff6e16aef5550aa388c838145dd5db9c7c0ce08f",
+      "haco_reference.npz": "5a1fc30bd0d84b18ec7d197ceb7999b3f41734c2acfc5edca3e165d3eee57966",
+      "initial_object_pose_world.npy": "ad7240bd2fc863617ec3e06eb5db6a05591fc40a571a61c318307c7220b1f57d"
+    },
+    "spicemill/0": {
+      "geometry.npz": "2646378dce97206b1eda529629c20c073e4358a81168c01a6816213de5781c9b",
+      "haco_reference.npz": "f67b0c92323889d2c7afdf0bacd8bf702475ec5fdf055a36fd29fde6f2a8ada0",
+      "initial_object_pose_world.npy": "798df6e9f208462c9ee0e6d7ee71f0c747bf83c27ca19d7ea1ea093cdf9de109"
+    },
+    "orange/1": {
+      "geometry.npz": "c28c5bbcc712ffac30183fa50f2767c57fe6324252295d6b48fe51823604948e",
+      "haco_reference.npz": "a3ebaa9a5b275770c6e73bcb2d2af1904dc5b0e4e29d833577f94969b67614e4",
+      "initial_object_pose_world.npy": "ec7f8e3778be5b07331fe8312691369d10f6eba2481ab7854d5e7be3db40e7e1"
+    },
+    "spicemill/1": {
+      "geometry.npz": "46533d095b037170688d57d65f1f4b51868b8d6c670e29dfadc553ca6fe8e14e",
+      "haco_reference.npz": "9bba9e39653bc43c7d9f43f51b67f938b17c0a74bf3fe2cc4d0789a1985dadf8",
+      "initial_object_pose_world.npy": "4402fb22783434230f9d757843f1affe369458668863cc0e63251d55d15236ba"
+    },
+    "lemon/2": {
+      "geometry.npz": "5d261f5d24684a9e95207867f5022914a17ee8815f105561c44d2188b55cd8eb",
+      "haco_reference.npz": "d841440422970eee540a4f80813f817e4a32a45999bb2609dbb34d4ef1ad252a",
+      "initial_object_pose_world.npy": "4f490c9f7f2cebdfc8016b95abd4f7a0c39181eb029ca1bb4c15ee7e813bb76e"
+    },
+    "frame_oak/3": {
+      "geometry.npz": "d2a90be5da745ffd0baecd7b67230c5592c37e398fd13bda32acf950d4a89c93",
+      "haco_reference.npz": "ae1ce879996831e1d87546f4903563ad9d54a68f980f681bc4f79dec035340cb",
+      "settled_pose.npy": "43430db7a30e68ecb28dcd46af7aad539391074a5e576e0f3c422d6bcee7c8ed"
+    },
+    "lemon/3": {
+      "geometry.npz": "622da304eb91477dbdcd805cb6d651a2cc67f5835f9c663a4c40ac83216b161e",
+      "haco_reference.npz": "46d0f9bef90362a09a27049965018a1eb17c8b16ac90609b37894753cf40f0a0",
+      "initial_object_pose_world.npy": "9fc4fa358640a54a515df4532ced9521bf243ec2f24f60c04f7bf3fdd7042c40"
+    },
+    "tennis_ball/3": {
+      "geometry.npz": "12e1652cb4495ddbe5e17154067fc0c8571f5f4e5b37b8fffddef7ce16b9e602",
+      "haco_reference.npz": "7afe8b7e664dc2bb933499795fc9abee53bf9dc987e36e3900563a59fbefe043",
+      "initial_object_pose_world.npy": "d3e4c8c6eb485458dd522652631899056b53c91ffaa43aace8be4c9592b0feb7"
+    },
+    "frame_oak/4": {
+      "geometry.npz": "d010569c7b94d3de5be94eb357aee6d4d9de2828bb32a0fddde398608ab820c9",
+      "haco_reference.npz": "28d7c5f88e22f189fef6e7b6aed458a84cf76431ac7b2b3a4cfd724d97989c32",
+      "settled_pose.npy": "7b50ede2fd3b8566233c5b8af761f49c45f6474510af68382fbed942033ae207"
+    },
+    "lemon/4": {
+      "geometry.npz": "186eb0ddb5485c987d9d6b97074d30e1aec1538df13a8a09dda34e19cb26bcda",
+      "haco_reference.npz": "7e34ce54687091041eeae412afa09091c88dc4908d7d050f29b87794f2bff38b",
+      "initial_object_pose_world.npy": "58593d7528cedf9f85a7c5ec1aee0ea38bf1571b8441499dae23a681a3de36a1"
+    },
+    "orange/4": {
+      "geometry.npz": "7d1069ad5d00d6dab044064cf41bda0655854a1df20fa54d6ac0db21c94e4c5b",
+      "haco_reference.npz": "cb000e3ad14bfe55a58cc23bf8925f7a55e480a3dd4519575a5c73adef79e56c",
+      "initial_object_pose_world.npy": "0772ba303775add73c955912a367d6ad4bd5b45d2c1f2a114ddc2acd8008e331"
+    }
+  },
+  "unranked_objects": [
+    "clothes_hanger"
+  ],
+  "code": {
+    "surface_batch.py": "495605bf13503663376473665258ccde8d7d9a775376604b694fd558910931d2",
+    "surface_sites.py": "35a7ff277d416de249d4f50327659fa0c1ef9434b5012653db621eab714a915a",
+    "support_pose.py": "f4e2e1f6069e3f40fa034c5f903c346470eeb977e107995e505baa243a0dae0a",
+    "inputs.py": "f97ff1467e4e234c12f01c02094f37db47e4104da5b89b16b32a0ec6f13333d2",
+    "recovery_batch.py": "a2ad7fc7bd27b974858e2283dc4c2be0729059e15ddd074cd8684f1e8b8d4e17",
+    "../stage04_approach/open_closure.py": "79d21b4e2044022a0c95d0637b3a7a4e50845eb099dd0892c177a0edc583423f"
+  },
+  "settling": {
+    "duration_s": 24.0,
+    "window_s": 0.6,
+    "linear_m_s": 0.005,
+    "angular_rad_s": 0.1,
+    "max_tilt_deg": 15.0
+  },
+  "original_summary_sha256": "7e51e4308d211dcad73bcd509ab2b2c348c87ef2a23d319bebedbac49959e354"
+}

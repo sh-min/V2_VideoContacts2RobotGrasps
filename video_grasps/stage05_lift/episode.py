@@ -50,8 +50,10 @@ class DotLiftObserver:
         if data.time != 0:
             raise ValueError("Initialize the observer at the original episode reset")
         frame_key = "source_frame_ids_per_finger" if "source_frame_ids_per_finger" in targets else "source_frame_id"
+        # A standalone DOT test has no robot trajectory. Bind it to its selection report.
+        origin_key = "trajectory_sha256" if "trajectory_sha256" in targets else "selection_sha256"
         self.source = {key: np.array(targets[key], copy=True) for key in (
-            "hand", "finger_names", frame_key, "geometry_sha256", "trajectory_sha256", "model_sha256",
+            "hand", "finger_names", frame_key, "geometry_sha256", origin_key, "model_sha256",
             "point_object", "normal_object", "triangle_id", "barycentric")}
         count = len(self.source["finger_names"])
         self.obj = model.body("object").id

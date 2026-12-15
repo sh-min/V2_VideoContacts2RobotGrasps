@@ -20,7 +20,7 @@ def body_pose(data, body):
 
 
 def register_on_support(model, hand, object_pose, wrist, controls, *, duration=2.,
-                        support_geoms=None, settled_for_s=0.):
+                        support_geoms=None, settled_for_s=0., speed_limits=None):
     """Let the free object settle without the hand, then keep the same object-relative grasp."""
     data = mujoco.MjData(model)
     remote_wrist = wrist.copy()
@@ -40,6 +40,9 @@ def register_on_support(model, hand, object_pose, wrist, controls, *, duration=2
     stable_steps = 0
     if required_steps and support_geoms is None:
         raise ValueError('Supply the object and table geoms when requesting stationary support')
+    if speed_limits is not None and (not required_steps or len(speed_limits) != 2
+                                     or not np.isfinite(speed_limits).all() or min(speed_limits) <= 0):
+        raise ValueError('Expected positive linear and angular speed limits for stationary support')
     support_pair = frozenset(support_geoms) if support_geoms is not None else None
     radius = float(model.geom_rbound[support_geoms[0]]) if required_steps else 0.
     min_orientation_similarity = np.cos(np.deg2rad(.8) / 2.)
@@ -55,7 +58,12 @@ def register_on_support(model, hand, object_pose, wrist, controls, *, duration=2
                 if {contact.geom1, contact.geom2} == support_pair:
                     mujoco.mj_contactForce(model, data, i, wrench)
                     load += max(0., float(wrench[0]))
-            if load < support_threshold:
+            velocity = data.qvel[object_velocity]
+            linear, angular = np.linalg.norm(velocity[:3]), np.linalg.norm(velocity[3:])
+            if speed_limits is not None and not np.isfinite([load, linear, angular]).all():
+                raise FloatingPointError('Non-finite support force or object velocity')
+            too_fast = speed_limits is not None and (linear > speed_limits[0] or angular > speed_limits[1])
+            if load < support_threshold or too_fast:
                 pose_reference, stable_steps = None, 0
                 continue
             current = data.qpos[object_qpos]
@@ -63,10 +71,10 @@ def register_on_support(model, hand, object_pose, wrist, controls, *, duration=2
                     or abs(current[3:] @ pose_reference[3:]) < min_orientation_similarity):
                 pose_reference, stable_steps, best_speed = current.copy(), 0, np.inf
             stable_steps += 1
-            velocity = data.qvel[object_velocity]
-            speed = np.linalg.norm(velocity[:3]) + radius * np.linalg.norm(velocity[3:])
+            speed = linear + radius * angular
             if speed < best_speed:
                 best_pose, best_speed = current.copy(), speed
+                best_rates = float(linear), float(angular)
             if stable_steps >= required_steps:
                 data.qpos[object_qpos] = best_pose
                 data.qvel[object_velocity] = 0.
@@ -78,11 +86,14 @@ def register_on_support(model, hand, object_pose, wrist, controls, *, duration=2
     rested = body_pose(data, object_body)
     shift = rested @ np.linalg.inv(object_pose)
     rotation_deg = Rotation.from_matrix(shift[:3, :3]).magnitude() * (180. / np.pi)
-    return rested, shift @ wrist, dict(
+    report = dict(
         settle_s=float(data.time), object_pose_world_before=object_pose.tolist(),
         translation_m=float(np.linalg.norm(rested[:3, 3] - object_pose[:3, 3])),
         rotation_deg=float(rotation_deg),
     )
+    if speed_limits is not None:
+        report.update(linear_m_s=best_rates[0], angular_rad_s=best_rates[1])
+    return rested, shift @ wrist, report
 
 
 def opening_command(binding, wrist, controls, normal_world):

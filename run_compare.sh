@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Run from any directory, with the V2 interpreter and no shell activation required.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+export MUJOCO_GL="${MUJOCO_GL:-egl}"
+export CGR_MODEL_DIR="$PWD/models"
+if [[ ! -x .venv/bin/python ]]; then
+    echo "Missing $PWD/.venv/bin/python. See README.md." >&2
+    exit 1
+fi
+if [[ ${1:-} =~ ^(torque|full|ablation|physics|attention|recovery|recovery_batch|surface_batch)$ ]]; then
+    module=$1
+    shift
+    exec .venv/bin/python -m "video_grasps.compare.$module" "$@"
+fi
+if [[ ${1:-} == plan || ${1:-} == run ]]; then
+    mode=$1
+    shift
+else
+    mode=run
+fi
+exec .venv/bin/python -m video_grasps.compare "$mode" "$@"
