@@ -1,8 +1,33 @@
 # Video Contacts to Robot Grasps
 
-사람의 파지 영상에서 접촉 위치를 추정하고, 가상 손끝(DOT)이 물체에 전달한 힘을 MuJoCo의 2·3·4·5지 로봇손에 적용한다. V2의 기준 실험은 **HACO D_surface**다. Git 태그는 `d-surface-v1`이다.
+사람의 파지 영상에서 손가락 수에 맞는 접촉점(DOT)을 생성하고, MuJoCo에서 DOT 인양과 로봇손 전이를 평가한다.
 
-## D_surface 기준 결과
+## 1단계 DOT 생성 기준 · `dot-stage1-v1`
+
+**HaCO D_surface + Position**으로 HRDexDB 물체 94종의 시연 406개에서 네 손에 필요한 DOT 5,684개를 생성했다. 영상 속 물체 방향과 수평 위치를 유지하고 높이만 탁자에 맞춘다. 손가락별 관측을 영상 전체에서 모아 하나의 후보 목록을 평가한다. 이 단계에서는 물체가 정지하기를 기다리지 않는다.
+
+| 로봇손 | 최종 DOT 생성 | 정적 평형 |
+|---|---:|---:|
+| Robotiq 2F-85 | 406/406 (100.0%) | 0/406 (0.0%) |
+| Wonik Allegro Hand V5 3F | 406/406 (100.0%) | 298/406 (73.4%) |
+| LEAP 4F | 406/406 (100.0%) | 304/406 (74.9%) |
+| Shadow 5F | 406/406 (100.0%) | 301/406 (74.1%) |
+| **전체** | **1,624/1,624 (100.0%)** | **903/1,624 (55.6%)** |
+
+생성 성공은 영상 기준 자세에서 필요한 개수의 DOT이 물체·탁자 간섭 검사와 DOT 간격 검사를 통과했다는 뜻이다. 정적 평형을 만족하지 않아도 저장한다. **이 DOT을 고정한 2단계 인양 결과는 아직 없다.**
+
+[실행 및 입력 준비](DOT_STAGE1.md) · [기준 결과와 검증 방법](benchmarks/dot_stage1_v1/report.md) · [사례별 CSV](benchmarks/dot_stage1_v1/summary.csv) · [이전 실험 정리](benchmarks/history/report.md) · [연구 기록](TODO.md)
+
+기존 HRDexDB 배치와 KP 체크포인트가 있는 환경에서 새 경로에 재현한다.
+
+```bash
+bash run_compare.sh dot_stage1 --plan
+bash run_compare.sh dot_stage1 --workers 4 --output runs/dot_stage1_reproduction
+```
+
+## 이전 기준 · `d-surface-v1`
+
+아래 실험은 물체 정착 후에 DOT을 선정한 결과다. 이후의 Position 실험과 현재 1단계는 [비교표](benchmarks/history/report.md)에 따로 표시했다.
 
 HRDexDB 물체 94종, 시연 406개와 로봇손 4종을 조합했다. 물체 초기화 실패 40건도 분모에 포함했다. HaCO 접촉 확률과 거리 정보를 결합하고, 원본 메시 면의 표본 2,048개와 Convex Hull 꼭짓점을 함께 평가한다. 충돌 형상은 단일 Convex Hull이다. KP 가중치를 고정하고 네 손에 공통 α 0.25를 적용했다.
 
@@ -26,17 +51,9 @@ bash run_compare.sh surface_batch --workers 4 --output runs/d_surface_reproducti
 
 접촉점은 손가락을 안내한다. 손가락이 물체에 닿으면 실제 지문면이 닿은 위치에서 힘을 제어한다. 손목은 미리 계산한 파지 자세 근처에서 출발하며, 벌린 손가락을 닫고 물체를 들어 올린다. 카메라에서 본 전체 팔 동작을 재현하는 실험과는 범위가 다르다.
 
-## 정착 없이 최종 DOT 생성하기
-
-브랜치 `experiments/dot-stage1`에서 영상의 초기 물체 방향을 고정하고 높이만 탁자에 맞춘다. HaCO D_surface와 Position 최적화를 거친 최종 DOT을 물체 좌표계에 저장한다. [1단계 판정과 2단계 인양 안내](DOT_STAGE1.md)에 결과 경로와 재개 방법을 정리했다.
-
-```bash
-bash run_compare.sh dot_stage1 --workers 4
-```
-
 ## 접촉 후보와 물체 정착을 분리하는 A·B·C 실험
 
-브랜치 `experiments/d-surface-abc`에서 [초기화 실험 안내](INITIALIZATION.md)를 참고한다. 아래 명령은 각 충돌 형상에서 기존 DOT 배치에 실패한 시연만 골라 접촉 후보, 물체 정착, 최종 DOT 배치와 정적 평형까지 확인한다.
+[초기화 실험 안내](INITIALIZATION.md)에 충돌 형상별 비교 조건을 정리했다. 아래 명령은 각 충돌 형상에서 기존 DOT 배치에 실패한 시연만 골라 접촉 후보, 물체 정착, 최종 DOT 배치와 정적 평형까지 확인한다.
 
 ```bash
 bash run_compare.sh init_abc --failed-only --targets-only --workers 4
@@ -44,7 +61,7 @@ bash run_compare.sh init_abc --failed-only --targets-only --workers 4
 
 ## D_surface 기준의 네 가지 후속 실험
 
-브랜치 `experiments/d-surface-ablation`에서 실행한다. [실험 설계와 지표](EXPERIMENTS.md)에 개별 명령, 파라미터와 판정 기준을 정리했다. 원래 실행 폴더 `runs/haco_d_surface_all_full`을 읽고 별도 폴더에 저장한다.
+[실험 설계와 지표](EXPERIMENTS.md)에 개별 명령, 파라미터와 판정 기준을 정리했다. 원래 실행 폴더 `runs/haco_d_surface_all_full`을 읽고 별도 폴더에 저장한다.
 
 ```bash
 bash run_compare.sh experiments --plan

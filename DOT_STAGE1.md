@@ -1,13 +1,29 @@
 # 영상 자세에서 최종 DOT 생성
 
+`dot-stage1-v1`에서 **HaCO D_surface + Position**을 1단계 기준으로 확정했다. [기준 결과](benchmarks/dot_stage1_v1/report.md)는 최종 DOT 생성 1,624/1,624건, 정적 평형 903/1,624건이다. [이전 실험](benchmarks/history/report.md)의 인양 성적은 정착 후에 DOT을 선정한 조건에 해당한다.
+
 1단계는 물체가 움직임을 멈출 때까지 기다리는 절차 없이 모든 손에 같은 규칙을 적용한다. 시연마다 원본 `geometry.npz`, `haco_reference.npz`, `initial_object_pose_world.npy`를 읽는다. 정착한 자세 파일이나 이전에 성공한 DOT 위치가 없어도 생성할 수 있다. 기존 D_surface의 배치 결과는 비교 집계와 `--failed-only` 대상 선정에만 사용한다.
+
+## 입력 준비
+
+프로젝트 루트에서 [설치와 입력](README.md#설치와-입력)을 따라 `.venv`와 손 모델을 준비하고 `.venv/bin/python -m pip install -e '.[experiments]'`로 추가 의존성을 설치한다. 기준 실행은 PyTorch `2.7.1+cpu`와 MuJoCo `3.3.7`을 사용했다. 실행기가 KP 학습 당시의 두 패키지 버전과 모델 해시를 대조한다.
+
+| 입력 | 기본 경로 | 필요한 내용 |
+|---|---|---|
+| `--batch` | `../VideoContacts2RobotGrasps/runs/hrdex_at_contact_hold_rga4772g` | HRDexDB 시연별 메시, HaCO 관측, 초기 자세 |
+| `--reference` | `runs/attention_full` | [K·KP 실험](README.md#기구학과-물리적-안정성-결합--k와-kp)의 `config.json`, `summary.csv`, `models/ranked.json` 및 고정 모델 파일 |
+| 기존 결과 | `benchmarks/d_surface_v1` | 저장소에 포함된 설정과 시연별 결과 |
+
+데이터와 가중치는 별도로 준비한다. 집계만 검증할 때는 [공개 CSV 검사](benchmarks/dot_stage1_v1/report.md#검증)를 사용한다.
 
 ## 1단계 실행
 
 ```bash
-cd /media/robin/shMin/IROS2027
+bash run_compare.sh dot_stage1 --plan
 bash run_compare.sh dot_stage1 --workers 4
 ```
+
+위 명령은 기본 출력 폴더가 없는 첫 실행을 기준으로 한다. 기존 결과를 보존하며 새로 생성할 때는 `--output runs/dot_stage1_reproduction`처럼 새 경로를 지정한다.
 
 전체는 HRDexDB 시연 406개 × 손 4종으로 1,624건이다. 기존 D_surface에서 배치에 실패한 10개 시연 40건만 먼저 보려면 아래 명령을 사용한다.
 
@@ -38,11 +54,11 @@ bash run_compare.sh dot_stage1 --cases orange/0 frame_oak/3 --fingers 2 3 4 5 \
 
 실행 폴더의 `summary.csv`와 `by_hand.csv`에 사례별 결과와 손별 성공 건수·전체 건수를 저장한다. `dots/<물체>/<시연>/<손가락 수>f/selection.json`에는 선정 근거, 최적화 전 좌표와 이동량이 남는다. 성공 시 `targets.npz`에 물체 좌표계의 위치, 법선, 삼각형과 무게중심 좌표, 손가락 대응, 원본 프레임을 저장한다. 입력 오류나 실행 오류는 배치 실패로 집계하지 않는다.
 
-기본 입력은 기존 HRDexDB 배치와 `runs/attention_full`의 KP 체크포인트다. 필요 시 `--batch`와 `--reference`로 위치를 지정할 수 있다.
+기준 실행은 반지름 4 mm, 법선 방향 보정 한도 2 mm, DOT 중심 간 최소 거리 8 mm를 사용한다. 손가락별 후보는 최대 6개, KP로 평가하는 조합은 최대 24개다. Position으로 선정된 조합의 위치를 조정하는 과정에서 추가로 정적 평형을 계산한다. 각 접촉점에 마찰계수 0.8을 적용하고 정규화 잔차가 10⁻⁶ 이하일 때 평형으로 판정한다.
 
 ## 2단계 인양은 별도 실행
 
-1단계만 확인할 때는 실행할 필요가 없다. 인양 평가가 필요하면 완료된 1단계 폴더를 지정한다.
+인양 평가가 필요하면 완료된 1단계 폴더를 지정한다. 1단계에서 `--output`을 사용했다면 그 경로를 `--lift-from`에 전달한다.
 
 ```bash
 bash run_compare.sh dot_stage1 --lift-from runs/dot_stage1_all --workers 4

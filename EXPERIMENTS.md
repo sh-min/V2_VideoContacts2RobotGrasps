@@ -1,6 +1,6 @@
 # D_surface 기준의 네 가지 후속 실험
 
-[기준 결과](benchmarks/d_surface_v1/report.md)는 `d-surface-v1` 태그에 고정했다. 이 브랜치에서는 동일한 시연과 손에 대해 각 실험을 D_surface와 독립적으로 비교한다. 네 방법을 순서대로 누적 적용하지 않는다. 물체별 데이터 분할, KP 가중치, 공통 제어 계수 α = 0.25는 유지한다.
+[기준 결과](benchmarks/d_surface_v1/report.md)는 `d-surface-v1` 태그에 고정했다. 동일한 시연과 손에 대해 각 실험을 D_surface와 독립적으로 비교한다. 물체별 데이터 분할, KP 가중치, 공통 제어 계수 α = 0.25는 유지한다. [네 실험의 결과](benchmarks/history/report.md) 중 Position을 [현재 1단계](DOT_STAGE1.md)에 채택하면서 접촉점 선정 시점을 정착 전으로 옮겼다.
 
 ## 실행 환경
 
