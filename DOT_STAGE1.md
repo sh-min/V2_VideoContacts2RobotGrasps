@@ -27,6 +27,8 @@ bash run_compare.sh dot_stage1 --cases orange/0 frame_oak/3 --fingers 2 3 4 5 \
   --output runs/dot_stage1_orange_frame
 ```
 
+이전 버전에서 `Can't get attribute 'group'` 오류로 첫 사례 처리 전에 중단했다면 기존 명령에 `--resume`을 붙인다. 실행 범위와 설정이 같고 사례별 파일이 없는 경우에만 이전 설정을 `config.before_spawn_fix.json`에 보관한 뒤 재개한다. 이후 실행 중 오류가 발생하면 실행 폴더의 `run_error.log`에서 예외 기록을 확인할 수 있다.
+
 ## 판정과 저장
 
 1. 영상의 물체 방향과 수평 위치를 유지하고 원본 메시 최저점이 탁자 높이에 오도록 수직 이동한다. 기준 자세는 `reference_pose.npy`에 기록한다. MuJoCo는 정적 기하 검사에 사용하고 시간 적분과 손 자세 피팅은 생략한다.

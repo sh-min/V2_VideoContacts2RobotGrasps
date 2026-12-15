@@ -2,8 +2,11 @@
 
 import csv
 import io
+import shutil
+import subprocess
 import unittest
 from contextlib import redirect_stdout
+from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
@@ -14,7 +17,15 @@ from video_grasps.compare.full import checkpoint, read
 from video_grasps.compare.inputs import load_hand
 from video_grasps.compare.prepare import ALLEGRO, MODELS, ROOT
 from video_grasps.dot_stage1 import generate, lift
-from video_grasps.dot_stage1.__main__ import arguments, evaluate, group, plan, publish
+from video_grasps.dot_stage1.__main__ import (
+    PRE_SPAWN_FIX,
+    arguments,
+    evaluate,
+    plan,
+    resume_config,
+)
+from video_grasps.dot_stage1.report import publish
+from video_grasps.dot_stage1.worker import group
 from video_grasps.files import digest
 from video_grasps.initialization import settling
 
@@ -117,6 +128,64 @@ class StageOneTests(unittest.TestCase):
         self.assertTrue((self.folder / '3f/targets.npz').is_file())
         self.assertIn('ranking', read(self.folder / '3f/selection.json'))
         self.assertFalse((self.folder / 'support.json').exists())
+
+    @unittest.skipUnless((ROOT / 'runs/attention_full/models/wrench_0.pt').exists(), 'Needs frozen KP')
+    def test_package_entrypoint_can_spawn_and_resume(self):
+        # Only use the manifest's names and fold assignments. All inputs are synthetic boxes.
+        records = read(ROOT / 'runs/attention_full/config.json')['recordings'][:2]
+        batch = Path(self.cfg['batch'])
+        for it in records:
+            attempt = batch / it['source']
+            shutil.copytree(self.initial.parent, attempt / attempt.parent.name)
+        command = [
+            'bash',
+            'run_compare.sh',
+            'dot_stage1',
+            '--batch',
+            str(batch),
+            '--output',
+            str(self.root),
+            '--workers',
+            '2',
+            '--cases',
+            *(it['case'] for it in records),
+            '--fingers',
+            '3',
+        ]
+        for extra in ([], ['--resume']):
+            proc = subprocess.run(
+                command + extra, cwd=ROOT, text=True, capture_output=True, timeout=90, check=False
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual(len(read(self.root / 'completed.json')['results']), 2)
+            for it in records:
+                self.assertTrue((self.root / 'dots' / it['case'] / '3f/targets.npz').is_file())
+
+    def test_resume_only_upgrades_an_empty_pre_fix_run(self):
+        self.root.mkdir()
+        entry = 'dot_stage1/__main__.py'
+        cfg = dict(self.cfg, code={entry: 'new', 'dot_stage1/worker.py': 'worker'})
+        previous = dict(cfg, code={entry: PRE_SPAWN_FIX})
+        path = self.root / 'config.json'
+        backup = self.root / 'config.before_spawn_fix.json'
+        checkpoint(path, previous)
+        (self.root / '.lock').touch()
+        with redirect_stdout(io.StringIO()):
+            resume_config(self.root, cfg, check_only=True)
+            self.assertEqual(read(path), previous)
+            self.assertFalse(backup.exists())
+            with self.assertRaises(SystemExit):
+                resume_config(self.root, dict(cfg, failed_only=False), check_only=False)
+            self.folder.mkdir(parents=True)
+            with self.assertRaises(SystemExit):
+                resume_config(self.root, cfg, check_only=False)
+            self.assertEqual(read(path), previous)
+            self.assertFalse(backup.exists())
+            shutil.rmtree(self.root / 'dots')
+            resume_config(self.root, cfg, check_only=False)
+            self.assertEqual(read(path), cfg)
+            self.assertEqual(read(backup), previous)
+            resume_config(self.root, cfg, check_only=False)
 
     def test_missing_observations_do_not_become_placement_success(self):
         evidence = fixtures.recovery.observations
