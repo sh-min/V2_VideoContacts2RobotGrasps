@@ -26,6 +26,14 @@ bash run_compare.sh surface_batch --workers 4 --output runs/d_surface_reproducti
 
 접촉점은 손가락을 안내한다. 손가락이 물체에 닿으면 실제 지문면이 닿은 위치에서 힘을 제어한다. 손목은 미리 계산한 파지 자세 근처에서 출발하며, 벌린 손가락을 닫고 물체를 들어 올린다. 카메라에서 본 전체 팔 동작을 재현하는 실험과는 범위가 다르다.
 
+## 접촉 후보와 물체 정착을 분리하는 A·B·C 실험
+
+브랜치 `experiments/d-surface-abc`에서 [초기화 실험 안내](INITIALIZATION.md)를 참고한다. 아래 명령은 각 충돌 형상에서 기존 DOT 배치에 실패한 시연만 골라 접촉 후보, 물체 정착, 최종 DOT 배치와 정적 평형까지 확인한다.
+
+```bash
+bash run_compare.sh init_abc --failed-only --targets-only --workers 4
+```
+
 ## D_surface 기준의 네 가지 후속 실험
 
 브랜치 `experiments/d-surface-ablation`에서 실행한다. [실험 설계와 지표](EXPERIMENTS.md)에 개별 명령, 파라미터와 판정 기준을 정리했다. 원래 실행 폴더 `runs/haco_d_surface_all_full`을 읽고 별도 폴더에 저장한다.
