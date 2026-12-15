@@ -364,7 +364,7 @@ def evaluate(root, config, previous, jobs, workers):
 
 
 def resume_config(root, config, *, check_only):
-    """Permit only the pinned projection repair for runs from cee2bc6."""
+    """Permit only the two pinned mesh projection repairs on existing runs."""
     path = root/'config.json'
     if not path.is_file():
         raise SystemExit('Missing config.json for resume')
@@ -372,13 +372,15 @@ def resume_config(root, config, *, check_only):
     if saved == config:
         return
     migration = read(Path(__file__).with_name('mesh_retry.json'))
-    expected = dict(config, code={**config['code'], **migration['before']})
-    if (saved != expected or set(migration['before']) != set(migration['after'])
-            or any(config['code'].get(k) != sha for k, sha in migration['after'].items())):
+    backups = {'before':'config.before-mesh-retry.json',
+               'zero_area_fix':'config.before-thin-triangle-retry.json'}
+    source = next((key for key in backups if set(migration[key]) == set(migration['after'])
+                   and saved == dict(config, code={**config['code'], **migration[key]})), None)
+    if source is None or any(config['code'].get(k) != sha for k, sha in migration['after'].items()):
         raise SystemExit('Resume requires the same inputs, code and settings')
     print('Compatible mesh projection fix. Existing results will be reused.', flush=True)
     if not check_only:
-        backup = root/'config.before-mesh-retry.json'
+        backup = root/backups[source]
         if backup.exists() and read(backup) != saved:
             raise SystemExit('Unexpected pre-repair configuration backup')
         if not backup.exists():

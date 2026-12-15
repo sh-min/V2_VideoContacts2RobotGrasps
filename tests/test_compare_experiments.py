@@ -154,8 +154,42 @@ class Experiments(unittest.TestCase):
         with patch('point_cloud_utils.closest_points_on_mesh', return_value=invalid):
             with self.assertRaisesRegex(ValueError, 'No nondegenerate'):
                 decomposition.closest([[0.,0.,0.]], np.eye(3), [[0,0,1]])
-            with self.assertRaisesRegex(ValueError, 'after removing'):
+            with self.assertRaisesRegex(ValueError, 'unsigned mesh distance'):
                 decomposition.closest([[0.,0.,0.]], np.eye(3), [[0,0,1],[0,1,2]])
+
+    def test_thin_face_recovers_edge_and_keeps_signed_distance(self):
+        vertices = np.array([[0.,0.,0.], [1.,0.,0.], [2.,1.e-6,0.]])
+        faces = np.array([[0,1,2]])
+        queries = np.array([[.5,-.1,0.]])
+        unstable = np.array([[.49998,.50004,-.00002]])
+        for signed in (True,False):
+            with self.subTest(signed=signed), patch(
+                    'point_cloud_utils.signed_distance_to_mesh',
+                    return_value=(np.array([-.09]), np.array([0]), unstable.copy())), patch(
+                    'point_cloud_utils.closest_points_on_mesh',
+                    return_value=(np.array([.1]), np.array([0]), unstable.copy())):
+                sites, ids, weights, dist = decomposition.closest(queries,vertices,faces,signed=signed)
+            np.testing.assert_allclose(sites, [[.5,0.,0.]])
+            np.testing.assert_allclose(weights, [[.5,.5,0.]])
+            np.testing.assert_array_equal(ids,[0])
+            np.testing.assert_array_equal(dist,[-.09 if signed else .1])
+        interior = decomposition._triangle_witness(np.array([1.,.25e-6,.1]),vertices,.1)
+        np.testing.assert_allclose(interior,[.25,.5,.25], atol=1.e-9)
+
+    def test_second_repair_preserves_both_config_backups(self):
+        pins = read(Path(suite.__file__).with_name('mesh_retry.json'))
+        config = self.folder/'config.json'
+        original = self.folder/'config.before-mesh-retry.json'
+        second = self.folder/'config.before-thin-triangle-retry.json'
+        checkpoint(original,dict(code=pins['before']))
+        checkpoint(config,dict(code=pins['zero_area_fix']))
+        new = dict(code=pins['after'])
+        suite.resume_config(self.folder,new,check_only=True)
+        self.assertFalse(second.exists())
+        suite.resume_config(self.folder,new,check_only=False)
+        self.assertEqual(read(config),new)
+        self.assertEqual(read(second)['code'],pins['zero_area_fix'])
+        self.assertEqual(read(original)['code'],pins['before'])
 
     def test_compatible_resume_is_read_only_in_plan_and_backed_up_on_resume(self):
         pins = read(Path(suite.__file__).with_name('mesh_retry.json'))

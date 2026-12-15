@@ -69,6 +69,26 @@ def compound_scene(xml, model, parts):
     return compiled
 
 
+def _triangle_witness(point, triangle, distance):
+    """Find the closest edge or interior point without inverting a Gram matrix."""
+    edges = np.roll(triangle, -1, axis=0) - triangle
+    lengths2 = np.sum(edges**2, axis=1)
+    if np.any(lengths2 <= 0.) or not np.isfinite(distance):
+        raise ValueError('Invalid triangle or distance for mesh projection')
+    t = np.clip(np.sum((point-triangle)*edges, axis=1)/lengths2, 0., 1.)
+    eye = np.eye(3)
+    weights = eye + t[:, None]*(np.roll(eye, -1, axis=0)-eye)
+    uv, _, rank, _ = np.linalg.lstsq((triangle[1:]-triangle[0]).T, point-triangle[0], rcond=None)
+    interior = np.r_[1.-uv.sum(), uv]
+    if rank == 2 and np.all(interior >= 0.):
+        weights = np.vstack([weights, interior])
+    gaps = np.linalg.norm(weights @ triangle - point, axis=1)
+    nearest = int(gaps.argmin())
+    if not np.isclose(gaps[nearest], distance, atol=1.e-9, rtol=1.e-7):
+        raise ValueError('Closest triangle disagrees with the unsigned mesh distance')
+    return weights[nearest]
+
+
 def closest(points, vertices, faces, *, signed=False):
     """Return original face witnesses with bounded roundoff at edges."""
     import point_cloud_utils as pcu
@@ -97,11 +117,19 @@ def closest(points, vertices, faces, *, signed=False):
         usable = np.flatnonzero(np.isfinite(area2) & (area2 > 0.))
         if not len(usable):
             raise ValueError('No nondegenerate triangle for mesh projection')
-        if len(usable) == len(faces):
-            raise ValueError('Invalid closest mesh witnesses on nondegenerate faces')
-        d, idx, weights, ok = project(points[~valid], faces[usable])
+        samples, triangles = points[~valid], faces[usable]
+        d, idx, weights, ok = project(samples, triangles)
         if not ok.all():
-            raise ValueError('Invalid closest mesh witnesses after removing degenerate faces')
+            # Very thin triangles can give unstable barycentrics even with nonzero
+            # area. Keep the signed field used for scoring, but verify the geometry
+            # against a Euclidean distance independent of the winding number.
+            rows = np.flatnonzero(~ok)
+            if not np.isfinite(d[rows]).all():
+                raise ValueError('Nonfinite distance after removing degenerate faces')
+            gaps = (pcu.closest_points_on_mesh(samples[rows], vertices, triangles)[0]
+                    if signed else d[rows])
+            for j, gap in zip(rows, np.asarray(gaps).reshape(-1), strict=True):
+                weights[j] = _triangle_witness(samples[j], vertices[triangles[idx[j]]], gap)
         distances[~valid], ids[~valid], bary[~valid] = d, usable[idx], weights
     bary = np.clip(bary, 0., 1.)
     bary /= bary.sum(axis=1, keepdims=True)
