@@ -13,7 +13,7 @@ import numpy as np
 from ..compare.full import checkpoint, read
 from ..files import digest
 from . import timing
-from .__main__ import before_timing, hardware
+from .__main__ import before_mass, before_timing, hardware
 from .frozen import frozen_plan, iter_frozen, pending_recordings
 from .runner import batched
 
@@ -61,6 +61,7 @@ def cohort(args):
     config = read(baseline / "config.json")
     if (
         config["mode"] != "frozen"
+        or "mass_source" in config
         or config.get("initial_pose") != "stage1_reference"
         or not (config["gpu_only"] or config["hybrid"])
     ):
@@ -276,7 +277,8 @@ def run(args):
     done = {}
     if args.resume:
         saved = read(root / "config.json")
-        if saved != spec and (args.timing or saved != before_timing(spec)):
+        prior = before_mass(spec)
+        if saved != spec and saved != prior and (args.timing or saved != before_timing(prior)):
             raise ValueError("Different A results, code or hardware. Choose a fresh --output.")
         done = completed(root, selected, methods)
     total = len(selected) * len(methods)

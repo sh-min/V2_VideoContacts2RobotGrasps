@@ -29,6 +29,9 @@ def arguments(argv=None):
         "--hybrid", action="store_true", help="Batch frozen DOTs on GPU, run hands on CPU workers"
     )
     p.add_argument("--workers", type=int, default=4, help="CPU hand workers for --hybrid")
+    p.add_argument(
+        "--hrdex-mass", action="store_true", help="Use reported HRDexDB masses on the matched frozen subset"
+    )
     modes.add_argument("--gpu-only", action="store_true", help="Skip the serial CPU reference timing")
     p.add_argument(
         "--no-settle",
@@ -41,6 +44,8 @@ def arguments(argv=None):
     )
     p.add_argument("--verbose", action="store_true", help="Log Warp compilation details")
     a = p.parse_args(argv)
+    if a.hrdex_mass and not (a.no_settle and a.hybrid):
+        p.error("Use bash run_gpu.sh mass for the no-settle hybrid mass comparison")
     if a.no_settle and a.mode != "frozen":
         p.error("--no-settle requires frozen Stage 1 inputs")
     if a.workers < 1 or (a.hybrid and (a.mode != "frozen" or a.stage != "both")):
@@ -62,6 +67,8 @@ def arguments(argv=None):
     suffix = "_hybrid" if a.hybrid else "_only" if a.gpu_only else ""
     if a.no_settle:
         suffix += "_no_settle"
+    if a.hrdex_mass:
+        suffix += "_hrdex_mass"
     a.output = (a.output or Path(f"runs/gpu_{a.mode}_{a.stage}{suffix}")).resolve()
     if a.output.is_relative_to(a.input):
         p.error("Use a fresh output directory outside the input")
@@ -134,6 +141,15 @@ def config(args, pairs, info):
     return spec
 
 
+def before_mass(spec):
+    """Allow previous fixed-mass checkpoints only for this exact opt-in extension."""
+    upgrade = read(Path(__file__).with_name("object_batch_upgrade.json"))
+    if "mass_source" not in spec and upgrade["mass"].items() <= spec["code"].items():
+        code = {k: v for k, v in spec["code"].items() if k not in upgrade["mass"]}
+        return dict(spec, code={**code, **upgrade["pre_mass"]})
+    return spec
+
+
 def before_timing(spec):
     """Match only the exact opt-in timing revision for older fixed-time runs."""
     upgrade = read(Path(__file__).with_name("object_batch_upgrade.json"))
@@ -150,7 +166,10 @@ def resume_config(root, spec, *, check_only):
     if saved == spec:
         return
     upgrade = read(Path(__file__).with_name("object_batch_upgrade.json"))
-    legacy = before_timing(spec).copy()
+    pre_mass = before_mass(spec)
+    if saved == pre_mass:
+        return
+    legacy = before_timing(pre_mass).copy()
     if saved == legacy:
         return
     # The tracking runner writes to a separate output. Only recognize the exact
@@ -206,7 +225,15 @@ def run(args):
         pairs = frozen_plan(args.input, args.cases, args.fingers)
     else:
         pairs = [(name, n) for name in args.cases for n in args.fingers]
+    comparison = None
+    if args.hrdex_mass:
+        from .mass import MassComparison
+
+        comparison = MassComparison(args, pairs)
+        pairs = comparison.pairs
     spec = config(args, pairs, info)
+    if comparison is not None:
+        spec["mass_source"] = comparison.metadata
     root = args.output
     print(f"{args.mode} / {args.stage} | {len(pairs)} pairs | {root}")
     if frozen:
@@ -219,6 +246,8 @@ def run(args):
     if args.resume:
         resume_config(root, spec, check_only=args.plan)
         done = completed_pairs(root, pairs)
+        if comparison is not None:
+            comparison.validate_resume(done)
     todo = [key for key in pairs if key not in done]
     print(f"{len(done)}/{len(pairs)} complete | {len(todo)} remaining")
     batch_objects = frozen and (args.gpu_only or args.hybrid)
@@ -256,13 +285,21 @@ def run(args):
             hybrid=args.hybrid,
             no_settle=args.no_settle,
         )
+        if comparison is not None:
+            comparison.publish(root, done)
 
     if todo:
         print("CUDA kernel compilation may take minutes on first use.")
         attempt = Path(mkdtemp(prefix="batch_", dir=root))
         if frozen:
             stream = iter_frozen(
-                args.input, attempt, remaining, args.fingers, pending=set(todo), no_settle=args.no_settle
+                args.input,
+                attempt,
+                remaining,
+                args.fingers,
+                pending=set(todo),
+                no_settle=args.no_settle,
+                **({"masses": comparison.masses} if comparison is not None else {}),
             )
         else:
             stream = ((name, n, load_case(args.input, name, n), "ready") for name, n in todo)
@@ -292,6 +329,8 @@ def run(args):
     publish()
     errors = sum(bool(r.get("dot_error") or r.get("hand_error")) for r in done.values())
     print(root / "report.md")
+    if comparison is not None:
+        print(root / "mass_comparison.md")
     if errors or len(done) != len(pairs):
         raise SystemExit(f"Errors: {errors}, missing: {len(pairs) - len(done)}. Inspect logs and --resume.")
 

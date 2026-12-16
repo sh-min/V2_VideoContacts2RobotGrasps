@@ -35,6 +35,10 @@ if [[ ! -x "$env_dir/bin/python" ]]; then
     echo "Run bash run_gpu.sh setup first" >&2
     exit 1
 fi
+if [[ ${1:-} == mass ]]; then
+    shift
+    exec "$env_dir/bin/python" -B -u -m video_grasps.gpu_lift frozen --hybrid --no-settle --hrdex-mass "$@"
+fi
 if [[ ${1:-} == timing ]]; then
     shift
     exec "$env_dir/bin/python" -B -u -m video_grasps.gpu_lift.tracking --timing "$@"

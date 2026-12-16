@@ -1,0 +1,10 @@
+{
+  "before": {
+    "compare/dots.py": "773635a7b30d00b42493ab00932289dd306a8f3e1f7b9664f4a3317dd8304fc3",
+    "dot_stage1/__main__.py": "04424098252096865da0a8b7026dbaf395d405d794c6911b47a1eb32ccd0622a"
+  },
+  "after": {
+    "compare/dots.py": "c8482ea69aa14d3efef6cb95583ee85560aa06832366ffd60d5253734b203c45",
+    "dot_stage1/__main__.py": "ff44bb4205426a0aae6c5e24da09c06036f645e5e9745c69fcbd289260d3aa52"
+  }
+}

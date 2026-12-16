@@ -39,6 +39,28 @@ bash run_gpu.sh frozen --hybrid --workers 4 --no-settle
 bash run_gpu.sh frozen --hybrid --workers 4 --no-settle --resume
 ```
 
+### HRDexDB가 공개한 물체별 질량으로 재평가
+
+```bash
+cd /media/robin/shMin/IROS2027
+bash run_gpu.sh mass --workers 4
+```
+
+기존 120 g 실험과 같은 A 방식으로 최초 DOT 중심을 고정하고 0.75초에 상승을 결정한다. 1단계 DOT 위치, 초기 자세, 손가락 대응, 마찰계수, 힘 상한 및 손 제어 α 0.25를 유지한다. GPU에서 DOT을, CPU 작업자 4개에서 로봇손을 평가한다. 정적 평형을 통과해야 인양할 수 있다는 조건은 없다.
+
+HRDexDB가 공개한 질량을 시뮬레이터와 하중 계산에 모두 제공한다. MuJoCo에서 물체 관성을 다시 계산하고, 정적 평형과 하중 후보의 중력항, 인양 시작 및 성공 판정에 해당 물체의 무게를 쓴다. 하중 후보 수와 선택 결과는 달라질 수 있다. 기존 DOT을 그대로 쓰므로 질량이 DOT 생성에 미치는 영향과 영상만으로 질량을 추정하는 성능은 평가하지 않는다.
+
+전체 94종 406개 시연 중 질량을 확인한 75종 334개 시연을 2·3·4·5지에 각각 적용한다. 총 1,336/1,624건이다. [질량이 누락된 19종](benchmarks/hrdexdb_mass/missing.csv)은 양쪽에서 제외한다. 비교 대상은 기존 120 g 실험 `runs/gpu_frozen_both_hybrid_no_settle`의 같은 시연과 같은 손이다. 기존 오류와 미측정 사례도 새 실험에 포함하고, 성공 여부 변화는 양쪽 판정이 모두 있을 때만 집계한다.
+
+- `bash run_gpu.sh mass --plan`으로 대상을 확인한다. 중단한 경우 `bash run_gpu.sh mass --workers 4 --resume`으로 미완료 또는 오류인 사례를 이어간다.
+- `runs/gpu_frozen_both_hybrid_no_settle_hrdex_mass/mass_comparison.md`에서 전체와 손별 성공 건수, 공통 판정 수, 성공과 실패가 뒤바뀐 건수를 확인한다. 같은 폴더의 `mass_comparison.csv`에 질량과 사례별 판정이 있다. `report.md`는 새 실험의 유효 판정 수, 오류 및 미측정 건수를 보여준다.
+- [HRDexDB 공식 설명](https://huggingface.co/datasets/HRDexDB/HRDexDB/blob/cf972925eab6645202b53e79385ea5ce84c787a6/README.md#object-masses)에 따르면 원본 표에는 단위 표기가 없어 제작진이 값의 크기를 근거로 kg으로 해석했다. [공식 JSON](https://huggingface.co/datasets/HRDexDB/HRDexDB/blob/cf972925eab6645202b53e79385ea5ce84c787a6/metadata/object_masses.json)의 `mass_kg`를 변환 없이 사용한다. 이 PC에는 다운로드한 파일이 있다. 다른 환경에서는 아래처럼 같은 버전을 준비한다.
+
+```bash
+mkdir -p data/hrdexdb
+curl -fSL https://huggingface.co/datasets/HRDexDB/HRDexDB/resolve/cf972925eab6645202b53e79385ea5ce84c787a6/metadata/object_masses.json -o data/hrdexdb/object_masses.json
+```
+
 ### 기존 DOT 인양 실패 사례에만 위치 추적 적용
 
 ```bash

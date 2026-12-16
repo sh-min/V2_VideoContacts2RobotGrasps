@@ -49,8 +49,10 @@ def measure_dots(folder, model, demo, binding, targets, row, *, check=False, **o
     return report, loads
 
 
-def load_candidates(points, normals, com, thumb):
+def load_candidates(points, normals, com, thumb, *, weight_n=.12*9.81):
     """Seed normal loads from gravity equilibrium with an inscribed friction pyramid."""
+    if not np.isfinite(weight_n) or weight_n <= 0:
+        raise ValueError('Expected positive object weight in N')
     count = len(points)
     rays = []
     for axis in normals:
@@ -62,7 +64,7 @@ def load_candidates(points, normals, com, thumb):
     rays = np.asarray(rays)
     wrench = np.concatenate((rays, np.cross((points-com)[:, None], rays)), axis=2).reshape(-1, 6)
     scale = np.repeat(np.eye(count), 8, axis=1)
-    res = linprog(np.ones(len(wrench)), A_eq=wrench.T, b_eq=[0,0, .12*9.81, 0,0,0],
+    res = linprog(np.ones(len(wrench)), A_eq=wrench.T, b_eq=[0,0, weight_n, 0,0,0],
                   A_ub=np.vstack([scale, -scale]), b_ub=np.repeat([2.5, -.15], count), method='highs')
     base = np.ones(count)
     base[thumb] = count-1

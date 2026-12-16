@@ -290,8 +290,6 @@ def _rollout(cases, prepared, settings, criteria, timeline, pre_end, tracking=No
         trace["valid_frames"] = np.where(gate_frames < 0, pre_end + 1, frames - pre_end + gate_frames)
     if tracking:
         trace["goals"] = goals.numpy()
-    elif dwell_steps is None and _invalid(trace):
-        raise RuntimeError("Invalid simulation state in batch")
     return trace, weight, elapsed, float(dev_m.opt.tolerance.numpy().item())
 
 
@@ -343,14 +341,19 @@ def run_many(cases, outputs, device="cuda:0", *, tracking=None, dwell_ms=None):
         trace, weight, seconds, tol = _rollout(
             cases, prepared, settings, criteria, timeline, pre_end, tracking, dwell_steps
         )
+    isolate = (
+        tracking or dwell_steps is not None or "object_mass_kg" in (getattr(cases[0], "report", None) or {})
+    )
+    if not isolate and _invalid(trace):
+        raise RuntimeError("Invalid simulation state in batch")
     reports = []
     start = 0
     for case, setup, out in zip(cases, prepared, outputs, strict=True):
         end = start + len(case.loads)
         part = {key: values[start:end] for key, values in trace.items()}
-        if (tracking or dwell_steps is not None) and _invalid(part):
+        if isolate and _invalid(part):
             # A nonfinite trial invalidates its whole case, not the neighboring demonstrations.
-            reports.append({"dot_error": "Invalid simulation state in tracking case"})
+            reports.append({"dot_error": "Invalid simulation state in DOT case"})
             start = end
             continue
         reports.append(
@@ -506,6 +509,10 @@ def _save(
     }
     if tracking:
         summary["tracking"] = tracking
+    if "object_mass_kg" in (getattr(case, "report", None) or {}):
+        if not np.isclose(weight, case.report["weight_n"], rtol=1e-8, atol=1e-10):
+            raise ValueError("DOT and hand scenes disagree on object weight")
+        summary.update(object_mass_kg=case.report["object_mass_kg"], weight_n=weight)
     if dwell_steps is not None:
         summary.update(dwell_ms=dwell_steps * dt * 1000, deadline_s=pre_end * dt)
     (out / "summary.json").write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n")

@@ -146,6 +146,8 @@ def _begin(item, attempt, args):
         path = attempt / "traces" / name / f"{n}f"
         path.mkdir(parents=True, exist_ok=False)
         row.update(trials=len(case.loads), traces=str(path.relative_to(args.output)))
+        if "object_mass_kg" in case.report:
+            row.update(object_mass_kg=case.report["object_mass_kg"], weight_n=case.report["weight_n"])
         if args.mode == "frozen":
             key = "initial_balanced" if args.no_settle else "resting_balanced"
             row[key] = bool(case.report["support"]["balanced"])
@@ -187,7 +189,12 @@ def batched(items, attempt, args, *, tracking=None, dwell_ms=None):
     """Run shared-mesh DOT batches. Only native hand workers run in subprocesses."""
     from .dot import run_many
 
-    details = tracking or getattr(args, "timing", False) or dwell_ms is not None
+    details = (
+        tracking
+        or getattr(args, "timing", False)
+        or getattr(args, "hrdex_mass", False)
+        or dwell_ms is not None
+    )
     pool = (
         ProcessPoolExecutor(max_workers=args.workers, mp_context=get_context("spawn"))
         if args.hybrid

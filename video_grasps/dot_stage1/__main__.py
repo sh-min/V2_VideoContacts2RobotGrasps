@@ -171,6 +171,12 @@ def resume_config(root, config, *, check_only):
     saved = read(path)
     if saved == config:
         return
+    # The opt-in downstream mass experiment keeps the default Stage 1 loads unchanged.
+    upgrade = read(Path(__file__).with_name('mass_upgrade.json'))
+    if upgrade['after'].items() <= config['code'].items():
+        prior = {**config['code'], **upgrade['before']}
+        if saved == dict(config, code=prior):
+            return
     # Permit only the known startup crash, with no recording or result directories.
     previous = config['code'].copy()
     previous.pop('dot_stage1/worker.py')

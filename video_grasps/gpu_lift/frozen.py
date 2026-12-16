@@ -1,7 +1,9 @@
 """Prepare matched DOT-only rollouts from completed Stage 1 targets."""
 
 from pathlib import Path
+from xml.etree import ElementTree
 
+import mujoco
 import numpy as np
 
 from ..compare.dots import load_candidates
@@ -94,14 +96,51 @@ def _reference_demo(src, dest, item):
     return demo
 
 
-def _prepare_hand(src, dest, name, n, old, demo, binding, linkage_sha256):
+def _apply_mass(xml, reference, mass_kg):
+    """Change only a freshly generated, verified Stage 1 scene. Recompile its inertia."""
+    if not np.isfinite(mass_kg) or mass_kg <= 0:
+        raise ValueError("Missing or invalid object mass")
+    original = reference.body("object")
+    tree = ElementTree.parse(xml)
+    geom = tree.find("./worldbody/body[@name='object']/geom[@name='object_collision']")
+    if geom is None or float(geom.get("mass")) != 0.12 or not np.isclose(original.mass[0], 0.12):
+        raise ValueError("Expected the frozen 120 g scene")
+    geom.set("mass", str(mass_kg))
+    tree.write(xml, encoding="utf-8")
+    model = mujoco.MjModel.from_xml_path(str(xml))
+    body = model.body("object")
+    if not (
+        np.isclose(body.mass[0], mass_kg, rtol=1e-8, atol=1e-12)
+        and np.allclose(body.ipos, original.ipos, rtol=0, atol=1e-10)
+        and np.allclose(body.inertia, original.inertia * mass_kg / 0.12, rtol=1e-7, atol=1e-12)
+    ):
+        raise ValueError("Unexpected object mass, center or inertia after recompilation")
+    return model
+
+
+def _prepare_hand(src, dest, name, n, old, demo, binding, linkage_sha256, mass_kg=None):
     # Recheck the frozen sites at the selected initial pose. No IK or hand replay.
     folder = dest / name / f"{n}f"
-    _, model = make_scene(demo, binding, folder)
+    xml, model = make_scene(demo, binding, folder)
     fingerprint = settling.fingerprint(model)
     original = read(src / "selection.json")
-    if not fingerprint == original["physical_object_sha256"] == demo.support["physical_object_sha256"]:
+    source_fingerprint = demo.support.get(
+        "stage1_physical_object_sha256", demo.support["physical_object_sha256"]
+    )
+    if not fingerprint == original["physical_object_sha256"] == source_fingerprint:
         raise ValueError(f"Changed physical object for {name}/{n}f")
+    if mass_kg is not None:
+        model = _apply_mass(xml, model, mass_kg)
+        fingerprint = settling.fingerprint(model)
+        if "stage1_physical_object_sha256" not in demo.support:
+            demo.support.update(
+                stage1_physical_object_sha256=source_fingerprint,
+                physical_object_sha256=fingerprint,
+                object_mass_kg=mass_kg,
+            )
+            checkpoint(dest / name / "support.json", demo.support)
+        elif fingerprint != demo.support["physical_object_sha256"]:
+            raise ValueError(f"Inconsistent mass-adjusted hand scenes for {name}")
     with np.load(src / "targets.npz", allow_pickle=False) as saved:
         targets = dict(saved)
     roles = binding.hand.entry["human_fingers"]
@@ -129,7 +168,11 @@ def _prepare_hand(src, dest, name, n, old, demo, binding, linkage_sha256):
 
     # Expand every candidate so CPU and GPU compare the same per-load decisions.
     com = demo.world(model.body("object").ipos)
-    loads = np.stack(list(load_candidates(demo.world(p), normals @ demo.rotation.T, com, roles.index(0))))
+    weight_n = float(-model.body_subtreemass[model.body("object").id] * model.opt.gravity[2])
+    options = {} if mass_kg is None else {"weight_n": weight_n}
+    loads = np.stack(
+        list(load_candidates(demo.world(p), normals @ demo.rotation.T, com, roles.index(0), **options))
+    )
     report = {
         "physical_object_sha256": fingerprint,
         "initial_probe_outward_offsets_m": checked["offset"].tolist(),
@@ -138,6 +181,12 @@ def _prepare_hand(src, dest, name, n, old, demo, binding, linkage_sha256):
         "support": placement.support.solve(p, normals),
         "commands_n": loads.tolist(),
     }
+    if mass_kg is not None:
+        report.update(
+            object_mass_kg=mass_kg,
+            weight_n=weight_n,
+            stage1_physical_object_sha256=original["physical_object_sha256"],
+        )
     checkpoint(folder / "selection.json", report)
     targets.update(
         alignment_m=checked["offset"],
@@ -148,10 +197,14 @@ def _prepare_hand(src, dest, name, n, old, demo, binding, linkage_sha256):
     return PilotCase(dest, name, n, demo, targets, loads, None, report), "ready"
 
 
-def iter_frozen(root: Path, out: Path, cases=None, hands=None, *, pending=None, no_settle=False):
+def iter_frozen(
+    root: Path, out: Path, cases=None, hands=None, *, pending=None, no_settle=False, masses=None
+):
     """Yield one case or explicit skip per key. Reject corrupt data before simulation."""
     root, out = Path(root).resolve(), Path(out).resolve()
     cfg, results, jobs = _schedule(root, cases, hands)
+    if masses is not None and not no_settle:
+        raise ValueError("Mass comparisons start from the frozen reference pose")
     inputs = [root, *(Path(cfg[k]).resolve() for k in ("batch", "reference", "baseline") if k in cfg)]
     if any(out.is_relative_to(path) for path in inputs):
         raise ValueError("Use an output directory outside the Stage 1 inputs")
@@ -182,6 +235,11 @@ def iter_frozen(root: Path, out: Path, cases=None, hands=None, *, pending=None, 
             demo = _reference_demo(records[digits[0]][0], dest, item)
         else:
             demo = lift.prepare(root / "dots", dest, item, config={"settling": settling.DEFAULTS})
+        mass_kg = None
+        if masses is not None:
+            mass_kg = masses[item["object"]]
+            if mass_kg is None:
+                raise ValueError(f"Missing mass for {name}")
         for n, (src, old) in records.items():
             if not old["selection"]["placed"]:
                 yield name, n, None, "no_stage1_targets"
@@ -191,6 +249,6 @@ def iter_frozen(root: Path, out: Path, cases=None, hands=None, *, pending=None, 
                 if n not in bindings:
                     bindings[n] = load_hand(n)
                 case, status = _prepare_hand(
-                    src, dest, name, n, old, demo, bindings[n], cfg.get("linkage_sha256")
+                    src, dest, name, n, old, demo, bindings[n], cfg.get("linkage_sha256"), mass_kg
                 )
                 yield name, n, case, status

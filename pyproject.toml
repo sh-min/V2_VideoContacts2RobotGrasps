@@ -19,3 +19,7 @@ experiments = ["torch>=2", "coacd==1.0.14", "point-cloud-utils==0.34.0"]
 
 [tool.setuptools.packages.find]
 include = ["video_grasps*"]
+
+[tool.setuptools.package-data]
+"video_grasps.dot_stage1" = ["mass_upgrade.json"]
+"video_grasps.gpu_lift" = ["object_batch_upgrade.json"]

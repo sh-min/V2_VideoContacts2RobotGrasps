@@ -155,5 +155,7 @@ def prepare_replay(
         ),
         fit_max_mm=fit["fit_max_mm"],
     )
+    if "object_mass_kg" in case.report:
+        saved.update(object_mass_kg=case.report["object_mass_kg"], weight_n=case.report["weight_n"])
     checkpoint(dot / "summary.json", saved)
     return replace(case, root=root, targets=targets, selected=selected, report=saved)
