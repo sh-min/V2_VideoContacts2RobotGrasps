@@ -58,6 +58,8 @@ bash run_compare.sh dot_stage1 --cases orange/0 frame_oak/3 --fingers 2 3 4 5 \
 
 ## 2단계 인양은 별도 실행
 
+저장된 DOT의 [GPU 인양 결과](benchmarks/gpu_lift/README.md)와 [실행 명령](GPU_LIFT.md)을 참고한다. 아래 CPU 경로는 정착 후 인양을 평가한다.
+
 인양 평가가 필요하면 완료된 1단계 폴더를 지정한다. 1단계에서 `--output`을 사용했다면 그 경로를 `--lift-from`에 전달한다.
 
 ```bash
