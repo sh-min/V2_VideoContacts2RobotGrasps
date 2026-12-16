@@ -1,0 +1,14 @@
+{
+  "policy": "fine: record and omit CoACD parts with fewer than four vertices",
+  "before": {
+    "hull_abcd/__main__.py": "1198836aa92163bdd9758bb98854e9366a9c7e834413ee0edb3a4385c3997474",
+    "hull_abcd/worker.py": "653a01aef77165872e2925090e353c5efac98e340b3af53249a98d7ae63ee0fc",
+    "hull_abcd/report.py": "fc7e1d41caefe7206ca985fd6ba6b0199f4601c7a532c999c4aeab57dda574ca"
+  },
+  "after": {
+    "hull_abcd/__main__.py": "c47630eae154b7dcb82ffc89351d296f579696f2386b5c99f7fd81be4cb56447",
+    "hull_abcd/worker.py": "756df786bf8937997109c9d601309f10ac951cf7a56f7a8a4169cca29001e234",
+    "hull_abcd/report.py": "d11cf5cd3c9bec00f610a2d8c543ace71a2a0ee543f97127e8a4f0ba531c41c5",
+    "hull_abcd/solids.py": "ecfe755788233817745dfe2b9e30695aa1d3e8f1ba1a97fff03e5632bb3b59b7"
+  }
+}

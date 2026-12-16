@@ -2,7 +2,27 @@
 
 사람의 파지 영상에서 손가락 수에 맞는 접촉점(DOT)을 생성하고, MuJoCo에서 DOT 인양과 로봇손 전이를 평가한다.
 
-## 1단계 DOT 생성 기준 · `dot-stage1-v1`
+## 초기 DOT 생성과 충돌 형상 비교
+
+연구의 기준점은 **KP가 선택한 초기 DOT**이다. 위치 보정과 정적 평형 평가는 별도로 비교한다. [Convex Hull A∼D 실험](HULL_ABCD.md)은 영상 자세를 고정하고 단일 Hull, 원본 메시 법선과 두 종류의 CoACD 충돌 형상을 비교한다. 기본 범위는 합력 방향 실패 207건이다. 전체 1,624건은 `--scope all`로 지정한다.
+
+```bash
+bash run_compare.sh hull_abcd --scope focus --plan
+bash run_compare.sh hull_abcd --scope focus --workers 4
+```
+
+## D 접촉점 위치 보정
+
+[접촉점 위치 실험](CONTACT_POSITION.md)은 정밀 CoACD와 원본 메시 법선을 쓰는 D에서 초기 접촉점을 고정한 뒤 같은 시연과 손에서 보정 전후를 비교한다. 전체 1,624쌍의 결과는 `runs/contact_position_all`에 별도로 저장한다.
+
+```bash
+bash run_compare.sh contact_position --plan
+bash run_compare.sh contact_position --workers 4
+```
+
+## 기존 1단계 기록 · `dot-stage1-v1`
+
+아래 표는 Position 보정을 거친 결과다. 같은 실행에서 보정 전 초기 DOT 생성은 1,624/1,624건, 정적 평형은 726/1,624건이었다.
 
 **HaCO D_surface + Position**으로 HRDexDB 물체 94종의 시연 406개에서 네 손에 필요한 DOT 5,684개를 생성했다. 영상 속 물체 방향과 수평 위치를 유지하고 높이만 탁자에 맞춘다. 손가락별 관측을 영상 전체에서 모아 하나의 후보 목록을 평가한다. 이 단계에서는 물체가 정지하기를 기다리지 않는다.
 

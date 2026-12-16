@@ -9,6 +9,14 @@ if [[ ! -x .venv/bin/python ]]; then
     echo "Missing $PWD/.venv/bin/python. See README.md." >&2
     exit 1
 fi
+if [[ ${1:-} == contact_position ]]; then
+    shift
+    exec .venv/bin/python -B -m video_grasps.contact_position "$@"
+fi
+if [[ ${1:-} == hull_abcd ]]; then
+    shift
+    exec .venv/bin/python -B -m video_grasps.hull_abcd "$@"
+fi
 if [[ ${1:-} == dot_stage1 ]]; then
     shift
     exec .venv/bin/python -m video_grasps.dot_stage1 "$@"

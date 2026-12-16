@@ -1,6 +1,6 @@
 # 영상 자세에서 최종 DOT 생성
 
-`dot-stage1-v1`에서 **HaCO D_surface + Position**을 1단계 기준으로 확정했다. [기준 결과](benchmarks/dot_stage1_v1/report.md)는 최종 DOT 생성 1,624/1,624건, 정적 평형 903/1,624건이다. [이전 실험](benchmarks/history/report.md)의 인양 성적은 정착 후에 DOT을 선정한 조건에 해당한다.
+`dot-stage1-v1`은 **HaCO D_surface + Position**을 보관한 버전이다. [기준 결과](benchmarks/dot_stage1_v1/report.md)는 보정 후 DOT 생성 1,624/1,624건, 정적 평형 903/1,624건이다. 현재 연구에서는 KP로 초기 DOT을 선정하는 단계와 이후 보정을 분리한다. [충돌 형상 비교](HULL_ABCD.md)는 Position 이전의 좌표를 사용한다. [이전 실험](benchmarks/history/report.md)의 인양 성적은 정착 후에 DOT을 선정한 조건에 해당한다.
 
 1단계는 물체가 움직임을 멈출 때까지 기다리는 절차 없이 모든 손에 같은 규칙을 적용한다. 시연마다 원본 `geometry.npz`, `haco_reference.npz`, `initial_object_pose_world.npy`를 읽는다. 정착한 자세 파일이나 이전에 성공한 DOT 위치가 없어도 생성할 수 있다. 기존 D_surface의 배치 결과는 비교 집계와 `--failed-only` 대상 선정에만 사용한다.
 
