@@ -35,6 +35,22 @@ if [[ ! -x "$env_dir/bin/python" ]]; then
     echo "Run bash run_gpu.sh setup first" >&2
     exit 1
 fi
+if [[ ${1:-} == mesh ]]; then
+    shift
+    exec "$env_dir/bin/python" -B -u -m video_grasps.gpu_lift.mesh_study "$@"
+fi
+if [[ ${1:-} == damping ]]; then
+    shift
+    exec "$env_dir/bin/python" -B -u -m video_grasps.gpu_lift frozen --hybrid --no-settle --hrdex-mass --force-qp --damping "$@"
+fi
+if [[ ${1:-} == preload ]]; then
+    shift
+    exec "$env_dir/bin/python" -B -u -m video_grasps.gpu_lift frozen --hybrid --no-settle --hrdex-mass --force-qp --preload "$@"
+fi
+if [[ ${1:-} == qp ]]; then
+    shift
+    exec "$env_dir/bin/python" -B -u -m video_grasps.gpu_lift frozen --hybrid --no-settle --hrdex-mass --force-qp "$@"
+fi
 if [[ ${1:-} == mass ]]; then
     shift
     exec "$env_dir/bin/python" -B -u -m video_grasps.gpu_lift frozen --hybrid --no-settle --hrdex-mass "$@"

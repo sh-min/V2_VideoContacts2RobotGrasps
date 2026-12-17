@@ -7,6 +7,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 HASHES = {
+    "g_baseline.csv": "55735b755eedf49ac0a40e188c43ecb0b84f3313ce7af8bb57cba0dd2e5a1cc3",
     "frozen.csv": "9b364903e6507b54448a9a4a44ca7bfadbc6c8f449e96d683d8acb9145423fd4",
     "diagnostics.csv": "df1f40d7fc2bec922a857d7db5019c9ba5342a1e48e11ab4ee6e433bab81af3c",
 }
@@ -57,6 +58,21 @@ def main():
     missing = {r["object_id"]: int(r["all_hand_cases"]) for r in read("../hrdexdb_mass/missing.csv")}
     check(excluded == missing and sum(excluded.values()) == 288, "missing mass")
     known = [r for r in full.values() if r["hrdex_dot"] != "no_mass"]
+    g = index("g_baseline.csv")
+    check(set(g) == {k for k, r in full.items() if r["hrdex_dot"] != "no_mass"}, "G cohort")
+    check(
+        all(
+            bool(r["under1_group"]) == (r["height_status"] == "below_3" and float(r["peak_cm"]) < 0.1)
+            for r in g.values()
+        ),
+        "G submillimeter cohort",
+    )
+    for field, expected in [("dot_gpu", 477), ("hand_cpu", 342)]:
+        check(sum(r[field] == "True" for r in g.values()) == expected, "G " + field)
+    check(sum(r["dot_gpu"] == r["hand_cpu"] == "True" for r in g.values()) == 281, "G both")
+    counts = Counter(r["under1_group"] for r in g.values())
+    check(len(g) - counts[""] == 399 and counts["direction"] == 114, "G direction cohort")
+    print(f"G DOT 477/{len(g)}  hand 342/{len(g)}  both 281/{len(g)}  direction 114/399")
     timing = [r for k, r in diag.items() if r["A_fixed"]]
     check(
         all(full[k]["fixed120_dot"] == "no_start" for k, r in diag.items() if r["A_fixed"]), "timing cohort"

@@ -15,6 +15,7 @@ from ..dot_stage1 import generate, lift
 from ..files import digest, save_npz
 from ..initialization import settling
 from ..stage03_surface_targets.dot_sets import screen, separate
+from .force_qp import PRELOAD_ARMS, PlanningError, plan_forces, planning_mass
 from .pilot import PilotCase
 
 
@@ -118,7 +119,9 @@ def _apply_mass(xml, reference, mass_kg):
     return model
 
 
-def _prepare_hand(src, dest, name, n, old, demo, binding, linkage_sha256, mass_kg=None):
+def _prepare_hand(
+    src, dest, name, n, old, demo, binding, linkage_sha256, mass_kg=None, qp_arm=None, preload_n=None
+):
     # Recheck the frozen sites at the selected initial pose. No IK or hand replay.
     folder = dest / name / f"{n}f"
     xml, model = make_scene(demo, binding, folder)
@@ -169,10 +172,20 @@ def _prepare_hand(src, dest, name, n, old, demo, binding, linkage_sha256, mass_k
     # Expand every candidate so CPU and GPU compare the same per-load decisions.
     com = demo.world(model.body("object").ipos)
     weight_n = float(-model.body_subtreemass[model.body("object").id] * model.opt.gravity[2])
-    options = {} if mass_kg is None else {"weight_n": weight_n}
-    loads = np.stack(
-        list(load_candidates(demo.world(p), normals @ demo.rotation.T, com, roles.index(0), **options))
-    )
+    world = demo.world(p), normals @ demo.rotation.T, com
+    if qp_arm is None:
+        options = {} if mass_kg is None else {"weight_n": weight_n}
+        loads = np.stack(list(load_candidates(*world, roles.index(0), **options)))
+    else:
+        # The scene and scoring always use the published mass, including arm C.
+        try:
+            loads, plan = plan_forces(
+                *world, planning_mass(qp_arm, mass_kg), -model.opt.gravity[2], preload_n=preload_n
+            )
+        except PlanningError as exc:
+            checkpoint(folder / "qp_error.json", {"arm": qp_arm, "error": str(exc)})
+            return None, "qp_error"
+        loads = loads[None, :]
     report = {
         "physical_object_sha256": fingerprint,
         "initial_probe_outward_offsets_m": checked["offset"].tolist(),
@@ -187,6 +200,8 @@ def _prepare_hand(src, dest, name, n, old, demo, binding, linkage_sha256, mass_k
             weight_n=weight_n,
             stage1_physical_object_sha256=original["physical_object_sha256"],
         )
+    if qp_arm is not None:
+        report["force_qp"] = dict(plan, arm=qp_arm)
     checkpoint(folder / "selection.json", report)
     targets.update(
         alignment_m=checked["offset"],
@@ -198,13 +213,26 @@ def _prepare_hand(src, dest, name, n, old, demo, binding, linkage_sha256, mass_k
 
 
 def iter_frozen(
-    root: Path, out: Path, cases=None, hands=None, *, pending=None, no_settle=False, masses=None
+    root: Path,
+    out: Path,
+    cases=None,
+    hands=None,
+    *,
+    pending=None,
+    no_settle=False,
+    masses=None,
+    qp_arm=None,
+    preload_n=None,
 ):
     """Yield one case or explicit skip per key. Reject corrupt data before simulation."""
     root, out = Path(root).resolve(), Path(out).resolve()
     cfg, results, jobs = _schedule(root, cases, hands)
     if masses is not None and not no_settle:
         raise ValueError("Mass comparisons start from the frozen reference pose")
+    if qp_arm is not None and (qp_arm not in ("C", "D", *PRELOAD_ARMS) or masses is None):
+        raise ValueError("Force QP requires a valid arm and HRDexDB simulation masses")
+    if (qp_arm in PRELOAD_ARMS) != (preload_n is not None):
+        raise ValueError("E and its damping variants require a normal preload")
     inputs = [root, *(Path(cfg[k]).resolve() for k in ("batch", "reference", "baseline") if k in cfg)]
     if any(out.is_relative_to(path) for path in inputs):
         raise ValueError("Use an output directory outside the Stage 1 inputs")
@@ -249,6 +277,16 @@ def iter_frozen(
                 if n not in bindings:
                     bindings[n] = load_hand(n)
                 case, status = _prepare_hand(
-                    src, dest, name, n, old, demo, bindings[n], cfg.get("linkage_sha256"), mass_kg
+                    src,
+                    dest,
+                    name,
+                    n,
+                    old,
+                    demo,
+                    bindings[n],
+                    cfg.get("linkage_sha256"),
+                    mass_kg,
+                    qp_arm,
+                    preload_n,
                 )
                 yield name, n, case, status

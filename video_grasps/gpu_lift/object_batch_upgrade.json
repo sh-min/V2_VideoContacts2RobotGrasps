@@ -66,5 +66,86 @@
     "gpu_lift/frozen.py": "fd56c2a48615712c977bba174fec5594fc6b60dc1d0f3aa684f737263440180a",
     "gpu_lift/frozen_hand.py": "690c0b9661967c4d152da0cd2522a09d6294fbc1b9729ad2c7cea735dfb5a4d1",
     "gpu_lift/tracking.py": "35ac8efb5a40cb4c8e705de6c5e7fce90f6681324de6bb0219698d77157c14d9"
+  },
+  "pre_qp": {
+    "compare/transfer.py": "4b33cfb7a3f93c6979af0a15a461e7fcbf6d483d1fff18c765b076bf3c83ec3a",
+    "dot_stage1/__main__.py": "ff44bb4205426a0aae6c5e24da09c06036f645e5e9745c69fcbd289260d3aa52",
+    "gpu_lift/__main__.py": "eb4de0016d0b8d63ec9c3ef1493dfd969a3137208b5a783682278451b89675f0",
+    "gpu_lift/frozen.py": "fd56c2a48615712c977bba174fec5594fc6b60dc1d0f3aa684f737263440180a",
+    "gpu_lift/frozen_hand.py": "690c0b9661967c4d152da0cd2522a09d6294fbc1b9729ad2c7cea735dfb5a4d1",
+    "gpu_lift/runner.py": "93d256c41159d4ea3fe1c1eab9b36e47c6ed2e2f0c0654e2102e08d6dee8bb04",
+    "gpu_lift/tracking.py": "35ac8efb5a40cb4c8e705de6c5e7fce90f6681324de6bb0219698d77157c14d9"
+  },
+  "qp": {
+    "compare/transfer.py": "e90a545f7d93df20056cc62158621e0bf854ac80d8e179bf59cf3cefc14fdf6a",
+    "dot_stage1/__main__.py": "a7bbff149403f1c23b4a8605f9f08e9c8e013436c91c254c603731853b1e9f88",
+    "gpu_lift/__main__.py": "56d15b4864828a0482d62532a1cadd66e4d76d0b17e0299f49ce800847a9179d",
+    "gpu_lift/force_qp.py": "59b364cd39a699af206f69f722c6ec83c09fa8bf06d76b4ccddd92aedc0eee4d",
+    "gpu_lift/frozen.py": "c1def5aae26b0ac4e0892632b7108b3a683cd73841eb7b52cf3bef6608213f0f",
+    "gpu_lift/frozen_hand.py": "7392d2d7f0d89e4d6f48935434410aaf12b4cb0f602bf703e5117b61559cf996",
+    "gpu_lift/qp_study.py": "fd66c795aa855c7684cb9df57b27851aa8204742668c55b385cc2e747d36e211",
+    "gpu_lift/runner.py": "73ba9c1ef36edcf138adf15137c15f457f4e781ee3fe3f3382f52579be9348c5",
+    "gpu_lift/tracking.py": "4d1455b08f0c9bfc4e858658d73a5e3c22b7fe1540b2a6629929bbc7289563a8"
+  },
+  "pre_preload": {
+    "gpu_lift/__main__.py": "56d15b4864828a0482d62532a1cadd66e4d76d0b17e0299f49ce800847a9179d",
+    "gpu_lift/force_qp.py": "59b364cd39a699af206f69f722c6ec83c09fa8bf06d76b4ccddd92aedc0eee4d",
+    "gpu_lift/frozen.py": "c1def5aae26b0ac4e0892632b7108b3a683cd73841eb7b52cf3bef6608213f0f",
+    "gpu_lift/qp_study.py": "fd66c795aa855c7684cb9df57b27851aa8204742668c55b385cc2e747d36e211"
+  },
+  "preload": {
+    "gpu_lift/__main__.py": "f7d579ab2462777ea39cdf6fc718096ea1656f41d006628b643b16abb2d7fd56",
+    "gpu_lift/force_qp.py": "372b16d99e9b52a334f152d6ac356fd10ebab81f08bcdb6f75760464f152e839",
+    "gpu_lift/frozen.py": "3ed6211a66a852b07ddf27fd4bab15c7fc0ba5a66428f6e49148ed7c01331835",
+    "gpu_lift/qp_study.py": "a82aa5c3dd27b458921214790a60c54c399c66a0646213e63943c8850f1c3896"
+  },
+  "pre_damping": {
+    "dot_stage1/__main__.py": "a7bbff149403f1c23b4a8605f9f08e9c8e013436c91c254c603731853b1e9f88",
+    "gpu_lift/__main__.py": "f7d579ab2462777ea39cdf6fc718096ea1656f41d006628b643b16abb2d7fd56",
+    "gpu_lift/dot.py": "1183814f76ae15280e686c3bd7b41c3242dece3412e342278d179e29420cf9d4",
+    "gpu_lift/force_qp.py": "372b16d99e9b52a334f152d6ac356fd10ebab81f08bcdb6f75760464f152e839",
+    "gpu_lift/frozen.py": "3ed6211a66a852b07ddf27fd4bab15c7fc0ba5a66428f6e49148ed7c01331835",
+    "gpu_lift/kernels.py": "098fcbf753528d5c8a4655eb5b54e70ba8138a78dbc195f8a8fdead096a2ec29",
+    "gpu_lift/pilot.py": "c2073670b0178ca8ce0b90b171954824f20799b7306349205bc2369f1604e4c4",
+    "gpu_lift/qp_study.py": "a82aa5c3dd27b458921214790a60c54c399c66a0646213e63943c8850f1c3896",
+    "gpu_lift/runner.py": "73ba9c1ef36edcf138adf15137c15f457f4e781ee3fe3f3382f52579be9348c5",
+    "gpu_lift/tracking.py": "4d1455b08f0c9bfc4e858658d73a5e3c22b7fe1540b2a6629929bbc7289563a8",
+    "stage05_lift/normal_lift.py": "75ebb503e68695cb53b576d98e6c6683a12ba5a826911b73f1d46a143ba1ed5a"
+  },
+  "damping": {
+    "dot_stage1/__main__.py": "91d69bec2ca9c75c160517565c6ae88e21a456cd9aff622e9573527f4442955d",
+    "gpu_lift/__main__.py": "673cfe9faf13e3271b680267e386e024c48790e67ec1d6991c30971ffeb74fe2",
+    "gpu_lift/damping.py": "410fcec3123d1ed5e5d95397cee588e4487407329faa3dfa66d7ebf011fa04c4",
+    "gpu_lift/dot.py": "f8fdcc0832452286e230d087c6fce30e8f303376d7a9f652c207b0b16d5cfee2",
+    "gpu_lift/force_qp.py": "37513dd8051a1d523de565cacc0512701366a70772b95dd2ea63fbad2447d1b7",
+    "gpu_lift/frozen.py": "34c0a6ff13d89b1c6a56ad1b7167639ee704181780045bb254c4a173057ce7a8",
+    "gpu_lift/heights.py": "493d0dd8f93392db0092014358ce34ffe51b2849743c74a15f17a30a1902b4e9",
+    "gpu_lift/kernels.py": "45589de8a839bb15e010e21d47d8915031503eedb89a1979fc8731c2dcb8593f",
+    "gpu_lift/pilot.py": "1c16abbaa5e3eb9cdeacc18ecf9f52873c595983e75aba7e28c2e574369bd332",
+    "gpu_lift/qp_study.py": "608750a2f74b0de106aa9b4deb793751b22dca75ec6eef6f2f4e63ee4a1138a4",
+    "gpu_lift/runner.py": "d93e20fbe79e3f8044cc5e5402781dd1ee3d9e8614a6b99668aa6de63d4d3fb1",
+    "gpu_lift/tracking.py": "58f90ae1d0c00b08d2657936ae80f245c2dded5a64817813ddadbf0d2d5ef19a",
+    "stage05_lift/normal_lift.py": "94c54ce3638a5ab3bb611be55f2cbd348e6f9c961c73a15c76392ae29e6469af"
+  },
+  "pre_mesh": {
+    "gpu_lift/__main__.py": "673cfe9faf13e3271b680267e386e024c48790e67ec1d6991c30971ffeb74fe2",
+    "gpu_lift/damping.py": "410fcec3123d1ed5e5d95397cee588e4487407329faa3dfa66d7ebf011fa04c4",
+    "gpu_lift/dot.py": "f8fdcc0832452286e230d087c6fce30e8f303376d7a9f652c207b0b16d5cfee2",
+    "gpu_lift/frozen_hand.py": "7392d2d7f0d89e4d6f48935434410aaf12b4cb0f602bf703e5117b61559cf996",
+    "gpu_lift/heights.py": "493d0dd8f93392db0092014358ce34ffe51b2849743c74a15f17a30a1902b4e9",
+    "gpu_lift/runner.py": "d93e20fbe79e3f8044cc5e5402781dd1ee3d9e8614a6b99668aa6de63d4d3fb1",
+    "gpu_lift/tracking.py": "58f90ae1d0c00b08d2657936ae80f245c2dded5a64817813ddadbf0d2d5ef19a"
+  },
+  "mesh": {
+    "gpu_lift/__main__.py": "69bc485b6e07d7ca2e0bf8f42914c392eaf27272dd28ace913684c3456de9213",
+    "gpu_lift/damping.py": "8774e3d7443d5a8d6614df064f61c74a00ac904343ae878a4afff31d820dafd4",
+    "gpu_lift/dot.py": "91ccefede38938c781a351062c0de750b1ade86eb07ea5ff862ccf1c881977ec",
+    "gpu_lift/frozen_hand.py": "f20500927033f6e0a2750899aaced79cf4db30928d0c8cc39fa76c524ec759c6",
+    "gpu_lift/heights.py": "be92b706d709828ed8d8d42f3d9710f7192f0bf7ae2c1ab9b9641f45d97d88dc",
+    "gpu_lift/mesh_report.py": "a072d667fc9fe41f1a3b5b4bdf2141993aa1514b6c9c8d991cf61dba4565c3a9",
+    "gpu_lift/mesh_sites.py": "9b6e12e14e45c324846e77feb90c99b081f9d7c6deff68f7b9320695c4362cba",
+    "gpu_lift/mesh_study.py": "688179bfc00c7b12a0d0df0e016f6b118e22f53909ec5bc1714824c7c12516d5",
+    "gpu_lift/runner.py": "b3971dd4f990d767b6d9be19b05b32eabb6fb105b4871f344ba6f5ad27f27bd4",
+    "gpu_lift/tracking.py": "38c009a4cf1fa1433c7e685b49b2d12a4131870dae720840b2549d0e4ea27477"
   }
 }

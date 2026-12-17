@@ -123,7 +123,7 @@ def _output(case, out):
     return path
 
 
-def run_cpu(case: PilotCase, index: int, out: Path) -> dict:
+def run_cpu(case: PilotCase, index: int, out: Path, *, normal_damping="absolute") -> dict:
     """Write one native DOT rollout in a new directory, preserving the source trace."""
     if not 0 <= index < len(case.loads):
         raise IndexError(index)
@@ -139,6 +139,7 @@ def run_cpu(case: PilotCase, index: int, out: Path) -> dict:
             out,
             normal_force_targets_n=case.loads[index],
             probe_alignment_m=0.002,
+            normal_damping=normal_damping,
         )
     return json.loads((out / "summary.json").read_text())
 

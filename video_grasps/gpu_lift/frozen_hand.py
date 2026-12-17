@@ -42,6 +42,16 @@ def _cpu_reference(case, folder, index):
 def _gpu_reference(case, folder, index):
     summary = read(folder / "summary.json")
     saved = summary["trials"][index]
+    if "position_result_sha256" in case.report:
+        # Equal sphere centers alone do not identify the mesh anchors or force axes.
+        targets = case.folder / "targets.npz"
+        if summary.get("targets_sha256") != digest(targets):
+            raise ValueError("GPU reference differs from the prepared mesh targets")
+        with np.load(targets, allow_pickle=False) as source:
+            for key in ("point_object", "normal_object"):
+                if not np.array_equal(source[key], case.targets[key]):
+                    raise ValueError(f"Mismatched GPU reference {key}")
+        saved["controller"] = {"normal_damping": summary.get("normal_damping", "absolute")}
     with np.load(folder / "batch.npz", allow_pickle=False) as z:
         if (
             summary["physical_object_sha256"] != case.fingerprint
@@ -157,5 +167,13 @@ def prepare_replay(
     )
     if "object_mass_kg" in case.report:
         saved.update(object_mass_kg=case.report["object_mass_kg"], weight_n=case.report["weight_n"])
+    if "force_qp" in case.report:
+        saved["force_qp"] = case.report["force_qp"]
+    if "position_result_sha256" in case.report:
+        # The hand targets include the fitted trajectory and have their own digest.
+        saved.update(
+            position_result_sha256=case.report["position_result_sha256"],
+            reference_targets_sha256=digest(case.folder / "targets.npz"),
+        )
     checkpoint(dot / "summary.json", saved)
     return replace(case, root=root, targets=targets, selected=selected, report=saved)

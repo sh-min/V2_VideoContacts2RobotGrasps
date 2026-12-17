@@ -6,5 +6,21 @@
   "after": {
     "compare/dots.py": "c8482ea69aa14d3efef6cb95583ee85560aa06832366ffd60d5253734b203c45",
     "dot_stage1/__main__.py": "ff44bb4205426a0aae6c5e24da09c06036f645e5e9745c69fcbd289260d3aa52"
+  },
+  "pre_qp": {
+    "compare/transfer.py": "4b33cfb7a3f93c6979af0a15a461e7fcbf6d483d1fff18c765b076bf3c83ec3a",
+    "dot_stage1/__main__.py": "ff44bb4205426a0aae6c5e24da09c06036f645e5e9745c69fcbd289260d3aa52"
+  },
+  "qp": {
+    "compare/transfer.py": "e90a545f7d93df20056cc62158621e0bf854ac80d8e179bf59cf3cefc14fdf6a",
+    "dot_stage1/__main__.py": "a7bbff149403f1c23b4a8605f9f08e9c8e013436c91c254c603731853b1e9f88"
+  },
+  "pre_damping": {
+    "dot_stage1/__main__.py": "a7bbff149403f1c23b4a8605f9f08e9c8e013436c91c254c603731853b1e9f88",
+    "stage05_lift/normal_lift.py": "75ebb503e68695cb53b576d98e6c6683a12ba5a826911b73f1d46a143ba1ed5a"
+  },
+  "damping": {
+    "dot_stage1/__main__.py": "91d69bec2ca9c75c160517565c6ae88e21a456cd9aff622e9573527f4442955d",
+    "stage05_lift/normal_lift.py": "94c54ce3638a5ab3bb611be55f2cbd348e6f9c961c73a15c76392ae29e6469af"
   }
 }

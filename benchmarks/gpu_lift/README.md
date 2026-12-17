@@ -50,7 +50,18 @@ A에서 상승하지 못한 271건 중 모든 하중 후보에서 0.75초에 최
 
 B의 두 조건 모두 판정된 130건에서 14건은 고정 시점에만 성공했고 3건은 두 조건에서 모두 성공했다. 조기 상승에서만 성공한 사례는 없었다. 압착력 명령이 커지는 동안 B의 자세 추적 종료와 상승 시작이 함께 앞당겨지므로 각각의 효과는 따로 검증해야 한다.
 
-## 4. 원자료 없이 집계 확인
+## 4. 통합 조건 I의 비교 기준 G
+
+[G의 고정 결과](g_baseline.csv)는 단일 Hull에서 물체별 질량과 접촉력 QP, 법선력 목표 1 N, 목표 인양 속도 기준 감쇠를 적용한 기록이다. DOT 성공은 477/1,336건, 로봇손 성공은 342/1,336건, 두 단계 모두 성공은 281/1,336건이다. DOT 1건과 손 18건의 판정이 비어 있고 전체 분모에는 포함한다. 손의 성공에는 DOT 실패 후의 진단 실행도 포함한다.
+
+시연과 손별 결과는 `runs/gpu_force_qp_damping/G/pairs`에서 추출했다. 인양 개시 후 최대 상승이 1 mm 미만인 399건에는 `runs/gpu_force_qp_damping_analysis/G_under_1mm/cases.csv`의 진단 구분을 연결했다. 그중 `direction` 114건이 합력 방향 진단 집단이다. [통합 조건 I](../../GPU_LIFT.md#원본-메시와-g-제어-통합)의 전체 실행과 부분 실행 모두 이 표로 비교 대상을 고정한다.
+
+| 원본 | SHA-256 |
+|---|---|
+| `runs/gpu_force_qp_damping/comparison.csv` | `958547f8ec6cd2b12c664402cb27456864388298ace650212c409b5a03323b33` |
+| `runs/gpu_force_qp_damping_analysis/G_under_1mm/cases.csv` | `5d42f70e4eefea504d1cb6f30381c7dc8ecb8671e3dde678e70440f5deeed389` |
+
+## 5. 원자료 없이 집계 확인
 
 ```bash
 python3 -B benchmarks/gpu_lift/verify.py

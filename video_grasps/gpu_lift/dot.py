@@ -9,11 +9,11 @@ import mujoco_warp as mw
 import numpy as np
 import warp as wp
 
-from ..files import save_npz
+from ..files import digest, save_npz
 from ..stage05_lift import DotScene, LiftCriteria, LiftEvidence
 from ..stage05_lift.contacts import collision_ids
 from ..stage05_lift.episode import object_fingerprint
-from ..stage05_lift.normal_lift import Settings, smooth
+from ..stage05_lift.normal_lift import NORMAL_DAMPING, Settings, smooth
 from . import kernels as k
 
 
@@ -101,7 +101,30 @@ def prepare(case, s):
     return scene, centers, kinds
 
 
-def _rollout(cases, prepared, settings, criteria, timeline, pre_end, tracking=None, dwell_steps=None):
+def _contact_capacity(parts, probes, cone):
+    """Bound MuJoCo Warp 0.0.2 contacts and constraint rows per DOT world."""
+    # Each convex piece has up to four plane contacts and one contact per
+    # sphere. Include all sphere-plane and sphere-sphere interference pairs.
+    plane = 4 * parts
+    sphere = probes * parts + probes + probes * (probes - 1) // 2
+    # The same allocation also bounds the number of broadphase pairs. Leave
+    # a spare slot for the >= saturation guards and keep the single-hull floors.
+    contacts = max(48, plane + sphere + 1)
+    # Piece/table pairs have up to six constrained axes, spheres three.
+    # Pyramidal friction uses two rows for each non-normal dimension.
+    if cone == mujoco.mjtCone.mjCONE_PYRAMIDAL:
+        rows = 10 * plane + 4 * sphere
+    else:
+        rows = 6 * plane + 3 * sphere
+    # Warp specializes its tiled solver on njmax. Reuse a few sizes across
+    # meshes to avoid recompiling for every distinct decomposition.
+    constraints = 160
+    while constraints <= rows:
+        constraints *= 2
+    return contacts, constraints
+
+
+def _rollout(cases, prepared, settings, criteria, timeline, pre_end, tracking, dwell_steps, normal_damping):
     case = cases[0]
     scene, _, kinds = prepared[0]
     counts = [len(c.loads) for c in cases]
@@ -112,7 +135,7 @@ def _rollout(cases, prepared, settings, criteria, timeline, pre_end, tracking=No
 
     centers = worlds([p[1] for p in prepared])
     axes = worlds([c.targets["normal_object"] for c in cases])
-    anchors = worlds([c.targets["point_object"] for c in cases])
+    anchors = wp.array(worlds([c.targets["point_object"] for c in cases]), dtype=wp.vec3)
     m, d = scene.model, scene.data
     num, n = commands.shape
     obj = m.body("object").id
@@ -120,7 +143,8 @@ def _rollout(cases, prepared, settings, criteria, timeline, pre_end, tracking=No
     table_z = float(d.geom_xpos[m.geom("support_surface").id, 2])
     frames = len(timeline)
     dev_m = mw.put_model(m)
-    dev = mw.put_data(m, d, nworld=num, nconmax=48, njmax=160)
+    nconmax, njmax = _contact_capacity(int(np.count_nonzero(kinds == -2)), n, m.opt.cone)
+    dev = mw.put_data(m, d, nworld=num, nconmax=nconmax, njmax=njmax)
     # Share the compiled model. Each world starts at its own measured pose and sites.
     dev.qpos.assign(worlds([p[0].data.qpos for p in prepared]))
     dev.qacc_warmstart.assign(worlds([p[0].data.qacc_warmstart for p in prepared]))
@@ -175,6 +199,8 @@ def _rollout(cases, prepared, settings, criteria, timeline, pre_end, tracking=No
         wp.array(commands, dtype=float),
         servo_centers,
         wp.array(axes, dtype=wp.vec3),
+        anchors,
+        NORMAL_DAMPING[normal_damping],
         obj,
         7,
         6,
@@ -194,7 +220,7 @@ def _rollout(cases, prepared, settings, criteria, timeline, pre_end, tracking=No
         wp.array(kinds, dtype=int),
         n,
         obj,
-        wp.array(anchors, dtype=wp.vec3),
+        anchors,
         criteria.contact_tolerance_m,
         dev.nacon,
         dev.ncollision,
@@ -262,7 +288,9 @@ def _rollout(cases, prepared, settings, criteria, timeline, pre_end, tracking=No
     wp.synchronize_device()
     elapsed = perf_counter() - begin
     if tick.numpy()[0] != frames - 1 or overflow.numpy().any():
-        raise RuntimeError("Incomplete CUDA graph or contact/constraint buffer exhausted")
+        raise RuntimeError(
+            f"Incomplete CUDA graph or exhausted buffers (worlds={num}, nconmax={nconmax}, njmax={njmax})"
+        )
     if not np.allclose(dev.time.numpy(), (frames - 1) * m.opt.timestep, atol=0.0003):
         raise RuntimeError("Invalid GPU simulation time")
     vertices = wp.array(case.vertices, dtype=wp.vec3)
@@ -297,15 +325,17 @@ def _invalid(trace):
     return any(not np.isfinite(x).all() for x in trace.values()) or np.any(trace["bottom"] >= 1.0e19)
 
 
-def run_gpu(case, out: Path, device="cuda:0"):
+def run_gpu(case, out: Path, device="cuda:0", *, normal_damping="absolute"):
     """Use all predeclared normal-load trials in parallel; never use a CPU fallback."""
-    return run_many([case], [out], device)[0]
+    return run_many([case], [out], device, normal_damping=normal_damping)[0]
 
 
-def run_many(cases, outputs, device="cuda:0", *, tracking=None, dwell_ms=None):
+def run_many(cases, outputs, device="cuda:0", *, tracking=None, dwell_ms=None, normal_damping="absolute"):
     """Batch every load and demonstration sharing a physical mesh and finger count."""
     if tracking not in (None, "B", "C"):
         raise ValueError("Tracking must be B or C")
+    if normal_damping not in NORMAL_DAMPING:
+        raise ValueError(f"Unknown normal damping mode: {normal_damping}")
     if not wp.get_device(device).is_cuda:
         raise ValueError("GPU lift requires CUDA")
     if not cases or len(outputs) != len(cases):
@@ -339,7 +369,7 @@ def run_many(cases, outputs, device="cuda:0", *, tracking=None, dwell_ms=None):
         dwell_steps = intervals(dwell_ms, dt, phases.count("squeeze"))
     with wp.ScopedDevice(device):
         trace, weight, seconds, tol = _rollout(
-            cases, prepared, settings, criteria, timeline, pre_end, tracking, dwell_steps
+            cases, prepared, settings, criteria, timeline, pre_end, tracking, dwell_steps, normal_damping
         )
     isolate = (
         tracking or dwell_steps is not None or "object_mass_kg" in (getattr(cases[0], "report", None) or {})
@@ -374,6 +404,7 @@ def run_many(cases, outputs, device="cuda:0", *, tracking=None, dwell_ms=None):
                 len(trace["lift"]),
                 tracking,
                 dwell_steps,
+                normal_damping,
             )
         )
         start = end
@@ -397,6 +428,7 @@ def _save(
     batch_worlds,
     tracking=None,
     dwell_steps=None,
+    normal_damping="absolute",
 ):
     reports = []
     out = Path(out)
@@ -509,11 +541,15 @@ def _save(
     }
     if tracking:
         summary["tracking"] = tracking
+    if "position_result_sha256" in (getattr(case, "report", None) or {}):
+        summary["targets_sha256"] = digest(case.folder / "targets.npz")
     if "object_mass_kg" in (getattr(case, "report", None) or {}):
         if not np.isclose(weight, case.report["weight_n"], rtol=1e-8, atol=1e-10):
             raise ValueError("DOT and hand scenes disagree on object weight")
         summary.update(object_mass_kg=case.report["object_mass_kg"], weight_n=weight)
     if dwell_steps is not None:
         summary.update(dwell_ms=dwell_steps * dt * 1000, deadline_s=pre_end * dt)
+    if normal_damping != "absolute":
+        summary["normal_damping"] = normal_damping
     (out / "summary.json").write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n")
     return summary

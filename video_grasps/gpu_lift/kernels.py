@@ -4,6 +4,12 @@
 
 import warp as wp
 
+from ..stage05_lift.normal_lift import NORMAL_DAMPING
+
+DAMP_OFF = wp.constant(NORMAL_DAMPING["off"])
+DAMP_LIFT = wp.constant(NORMAL_DAMPING["lift"])
+DAMP_OBJECT = wp.constant(NORMAL_DAMPING["object"])
+
 
 @wp.kernel
 def advance(index: wp.array(dtype=int)):
@@ -20,6 +26,8 @@ def servo(
     target: wp.array2d(dtype=float),
     centers: wp.array2d(dtype=wp.vec3),
     normals: wp.array2d(dtype=wp.vec3),
+    anchors: wp.array2d(dtype=wp.vec3),
+    damping_mode: int,
     body: int,
     q0: int,
     v0: int,
@@ -49,7 +57,20 @@ def servo(
         measured = wp.dot(feedback[w, t - 1, i], axis)
         correction = 0.30 * wp.clamp(ref - measured, -ref, ref)
         f = f - wp.dot(f, axis) * axis
-        f += (ref + correction - kd * wp.dot(v, axis)) * axis
+        relative = v
+        # Keep seating identical, including worlds that never launch.
+        if lift[w] != 0:
+            if damping_mode == DAMP_OFF:
+                relative = wp.vec3()
+            elif damping_mode == DAMP_LIFT:
+                relative = v - dz * vertical[2]
+            elif damping_mode == DAMP_OBJECT:
+                # Angular velocity and assigned points are in the body frame.
+                origin_v = wp.vec3(vel[w, 0], vel[w, 1], vel[w, 2])
+                omega = wp.vec3(vel[w, 3], vel[w, 4], vel[w, 5])
+                anchor_v = origin_v + rotation[w, body] * wp.cross(omega, anchors[w, i])
+                relative = v - anchor_v
+        f += (ref + correction - kd * wp.dot(relative, axis)) * axis
     f = f + compensate
     f = f * wp.min(1.0, limit / wp.max(wp.length(f), 1.0e-12))
     ctrl[w, j] = f[0]

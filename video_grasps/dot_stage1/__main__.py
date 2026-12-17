@@ -173,6 +173,16 @@ def resume_config(root, config, *, check_only):
         return
     # The opt-in downstream mass experiment keeps the default Stage 1 loads unchanged.
     upgrade = read(Path(__file__).with_name('mass_upgrade.json'))
+    if upgrade['damping'].items() <= config['code'].items():
+        # Stage 1 never selects a post-launch damping variant.
+        config = dict(config, code={**config['code'], **upgrade['pre_damping']})
+        if saved == config:
+            return
+    if upgrade['qp'].items() <= config['code'].items():
+        # Only the optional downstream hand force limit counters changed.
+        config = dict(config, code={**config['code'], **upgrade['pre_qp']})
+        if saved == config:
+            return
     if upgrade['after'].items() <= config['code'].items():
         prior = {**config['code'], **upgrade['before']}
         if saved == dict(config, code=prior):

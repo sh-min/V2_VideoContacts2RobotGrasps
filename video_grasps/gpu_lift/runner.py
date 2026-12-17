@@ -35,9 +35,10 @@ def dot_pair(case, path, args, row):
     from .dot import run_gpu
 
     cpu = []
+    mode = getattr(args, "normal_damping", "absolute")
     if not args.gpu_only:
         start = perf_counter()
-        cpu = [run_cpu(case, i, path / "cpu" / str(i)) for i in range(len(case.loads))]
+        cpu = [run_cpu(case, i, path / "cpu" / str(i), normal_damping=mode) for i in range(len(case.loads))]
         row["dot_cpu_s"] = perf_counter() - start
         a = best(cpu, case.loads)
         row.update(cpu_selected=a, dot_cpu=bool(cpu[a]["success"]), dot_cpu_hold_s=cpu[a]["final_hold_s"])
@@ -46,7 +47,7 @@ def dot_pair(case, path, args, row):
                 a == case.selected and cpu[a]["success"] == case.report["success"]
             )
     start = perf_counter()
-    summary = run_gpu(case, path / "gpu", args.device)
+    summary = run_gpu(case, path / "gpu", args.device, normal_damping=mode)
     row["dot_gpu_s"] = perf_counter() - start
     reference = record_gpu(case, path / "gpu", row, summary)
     if cpu:
@@ -85,6 +86,18 @@ def hand_pair(case, path, args, row):
             hand_cpu_strict=bool(cpu["strict_success"]),
             hand_reference=cpu["reference"],
         )
+        if "force_qp" in case.report:
+            for key in (
+                "tip_commands",
+                "tip_clipped",
+                "tip_clipped_by_finger",
+                "tip_peak_request_n",
+                "tip_clipped_excess_n",
+                "saturation_frames",
+                "force_rmse_n",
+                "moment_rmse_nm",
+            ):
+                row[key] = cpu[key]
     if args.hybrid:
         return
     start = perf_counter()
@@ -142,12 +155,27 @@ def _finish_hand(case, attempt, args, row, reference):
 def _begin(item, attempt, args):
     name, n, case, status = item
     row = {"case": name, "fingers": n, "status": status, "elapsed_s": 0.0}
+    if getattr(args, "normal_damping", "absolute") != "absolute":
+        row["normal_damping"] = args.normal_damping
+    if status == "qp_error":
+        row["dot_error"] = f"QP failed. See {attempt.name}/_prepared/{name}/{n}f/qp_error.json"
     if case is not None:
         path = attempt / "traces" / name / f"{n}f"
         path.mkdir(parents=True, exist_ok=False)
         row.update(trials=len(case.loads), traces=str(path.relative_to(args.output)))
         if "object_mass_kg" in case.report:
             row.update(object_mass_kg=case.report["object_mass_kg"], weight_n=case.report["weight_n"])
+        if "position_result_sha256" in case.report:
+            for key in ("position_result_sha256", "parts", "parts_sha256", "pose_sha256", "table_shift_m"):
+                row[key] = case.report[key]
+        if "force_qp" in case.report:
+            plan = case.report["force_qp"]
+            row.update({k: v for k, v in plan.items() if k != "predicted_forces_world_n"})
+            row.update(
+                stage1_sha256=case.report["stage1_sha256"],
+                physical_sha256=case.fingerprint,
+                normal_loads_n=case.loads[0].tolist(),
+            )
         if args.mode == "frozen":
             key = "initial_balanced" if args.no_settle else "resting_balanced"
             row[key] = bool(case.report["support"]["balanced"])
@@ -225,6 +253,7 @@ def batched(items, attempt, args, *, tracking=None, dwell_ms=None):
                         args.device,
                         tracking=tracking,
                         dwell_ms=dwell_ms,
+                        normal_damping=getattr(args, "normal_damping", "absolute"),
                     )
                 except Exception as exc:  # noqa: BLE001 - preserve per-case traceback for resume
                     for (_, row), path in zip(entries, paths, strict=True):

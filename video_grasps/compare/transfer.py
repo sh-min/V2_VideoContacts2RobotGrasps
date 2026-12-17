@@ -15,6 +15,9 @@ from ..stage06_robot_hand.replay import run_native_hand_replay
 from .prepare import write_json
 
 
+TIP_LIMIT_N = 2.5
+
+
 def reference(folder, targets, report, loads):
     """Insert a closing phase before squeeze, keeping the original 2 ms dot clock."""
     s = Settings()
@@ -132,7 +135,10 @@ class Controller:
         self.integral = np.where(active[:,None], self.integral + self.control_dt*error, 0.)
         self.integral = np.clip(self.integral, -.15, .15)
         applied = target + (.2*error + 2.*self.integral) @ rot.T
-        applied /= np.maximum(1., np.linalg.norm(applied, axis=1, keepdims=True)/2.5)
+        magnitude = np.linalg.norm(applied, axis=1, keepdims=True)
+        if getattr(self, 'log_force_limit', False):
+            self.trace['requested_tip_n'].append(magnitude[:, 0])
+        applied /= np.maximum(1., magnitude/TIP_LIMIT_N)
         tau = np.zeros(len(self.dofs))
         for i, body in enumerate(self.bodies):
             point = points[i]
@@ -171,6 +177,7 @@ def transfer(folder, demo, model, binding, fit, targets, report, loads, *, outpu
     config = dict(prepared=str(folder), embodiment=hand.name,
                   **limit_wrist_damping(model, binding, fit.start_wrist, fit.opened))
     controller = controller_type(model, binding, rec, moment, demo.vertices)
+    controller.log_force_limit = 'force_qp' in report
     native = run_native_hand_replay(config, demo.pose, path=path, support_vertices=demo.vertices,
                                     points_object=targets['point_object'], binding=binding,
                                     physical_object_sha256=report['physical_object_sha256'],
@@ -207,6 +214,15 @@ def transfer(folder, demo, model, binding, fit, targets, report, loads, *, outpu
                   hand_up_n=float(actual[:,2].mean()), force_rmse_n=rmse(actual-target) if measured else None,
                   moment_rmse_nm=rmse(z['hand_moment_world_nm'][lift]-z['target_moment_world_nm'][lift]) if measured else None,
                   all_pad_fraction=float((z['tip_load_n'][lift]>=criteria.contact_threshold_n).all(1).mean()))
+    if controller.log_force_limit:
+        # One sample per commanded tip per effort update, including squeeze.
+        request = z.pop('requested_tip_n')
+        over = request[request > TIP_LIMIT_N]
+        result.update(tip_commands=int(request.size),
+                      tip_clipped=int(over.size),
+                      tip_clipped_by_finger=(request > TIP_LIMIT_N).sum(axis=0).tolist(),
+                      tip_peak_request_n=float(request.max()),
+                      tip_clipped_excess_n=float((over-TIP_LIMIT_N).mean()) if over.size else 0.)
     save_npz(output/'native.npz', dict(z, time_s=rec.time, phase=rec.phases, dot_sample=index,
              finger_names=binding.finger_names, physical_hold_valid=valid, reference=mode))
     write_json(output/'native.json', dict(result, assigned_contact_evaluation=native))

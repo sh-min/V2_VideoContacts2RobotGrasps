@@ -2,6 +2,7 @@
 
 import argparse
 from collections import Counter
+from copy import copy
 from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
@@ -11,6 +12,7 @@ from ..compare.full import checkpoint, read
 from ..compare.prepare import CASES
 from ..files import digest
 from .pilot import load_case
+from .force_qp import DAMPING_ARMS, PRELOAD_ARMS
 from .report import write_report
 from .runner import batched, dot_pair, evaluate
 
@@ -32,6 +34,15 @@ def arguments(argv=None):
     p.add_argument(
         "--hrdex-mass", action="store_true", help="Use reported HRDexDB masses on the matched frozen subset"
     )
+    p.add_argument(
+        "--force-qp", action="store_true", help="Compare C (120 g) and D (published mass) force plans"
+    )
+    p.add_argument("--preload", action="store_true", help="Run only E against archived C/D results")
+    p.add_argument("--damping", action="store_true", help="Compare normal damping after launch against saved E")
+    p.add_argument("--arms", nargs="+", choices=tuple(DAMPING_ARMS), help="Damping arms, default G F H")
+    p.add_argument("--preload-baseline", type=Path, help="Saved E root (default runs/gpu_force_qp_preload)")
+    p.add_argument("--preload-n", type=float, help="Common soft target per DOT in E (default 1 N)")
+    p.add_argument("--qp-baseline", type=Path, help="C/D run used by E (default runs/gpu_force_qp)")
     modes.add_argument("--gpu-only", action="store_true", help="Skip the serial CPU reference timing")
     p.add_argument(
         "--no-settle",
@@ -44,6 +55,31 @@ def arguments(argv=None):
     )
     p.add_argument("--verbose", action="store_true", help="Log Warp compilation details")
     a = p.parse_args(argv)
+    if a.damping:
+        if not a.force_qp or a.preload:
+            p.error("Use bash run_gpu.sh damping separately from preload")
+        a.arms = a.arms or list(DAMPING_ARMS)
+        if len(a.arms) != len(set(a.arms)):
+            p.error("Repeated damping arm")
+        a.preload_baseline = (a.preload_baseline or Path("runs/gpu_force_qp_preload")).resolve()
+    elif a.arms or a.preload_baseline:
+        p.error("--arms and --preload-baseline require damping")
+    if a.preload:
+        from .force_qp import check_preload
+
+        if not a.force_qp:
+            p.error("--preload requires --force-qp")
+        if a.preload_n is None:
+            a.preload_n = 1.0
+        try:
+            check_preload(a.preload_n)
+        except ValueError as exc:
+            p.error(str(exc))
+        a.qp_baseline = (a.qp_baseline or Path("runs/gpu_force_qp")).resolve()
+    elif a.preload_n is not None or a.qp_baseline is not None:
+        p.error("Use bash run_gpu.sh preload to set --preload-n or --qp-baseline")
+    if a.force_qp and not a.hrdex_mass:
+        p.error("Use bash run_gpu.sh qp with the no-settle hybrid mass comparison")
     if a.hrdex_mass and not (a.no_settle and a.hybrid):
         p.error("Use bash run_gpu.sh mass for the no-settle hybrid mass comparison")
     if a.no_settle and a.mode != "frozen":
@@ -69,7 +105,14 @@ def arguments(argv=None):
         suffix += "_no_settle"
     if a.hrdex_mass:
         suffix += "_hrdex_mass"
-    a.output = (a.output or Path(f"runs/gpu_{a.mode}_{a.stage}{suffix}")).resolve()
+    default = "gpu_force_qp" if a.force_qp else f"gpu_{a.mode}_{a.stage}{suffix}"
+    if a.preload:
+        default += "_preload"
+    if a.damping:
+        default += "_damping"
+        if a.arms != list(DAMPING_ARMS):
+            default += "_" + "".join(a.arms)
+    a.output = (a.output or Path("runs", default)).resolve()
     if a.output.is_relative_to(a.input):
         p.error("Use a fresh output directory outside the input")
     return a
@@ -144,9 +187,48 @@ def config(args, pairs, info):
 def before_mass(spec):
     """Allow previous fixed-mass checkpoints only for this exact opt-in extension."""
     upgrade = read(Path(__file__).with_name("object_batch_upgrade.json"))
+    spec = before_qp(spec)
     if "mass_source" not in spec and upgrade["mass"].items() <= spec["code"].items():
         code = {k: v for k, v in spec["code"].items() if k not in upgrade["mass"]}
         return dict(spec, code={**code, **upgrade["pre_mass"]})
+    return spec
+
+
+def before_mesh(spec):
+    """Preserve legacy single-hull runs across the isolated mesh extension."""
+    upgrade = read(Path(__file__).with_name("object_batch_upgrade.json"))
+    if spec.get("arm") != "I" and upgrade["mesh"].items() <= spec["code"].items():
+        code = {k: v for k, v in spec["code"].items() if k not in upgrade["mesh"]}
+        return dict(spec, code={**code, **upgrade["pre_mesh"]})
+    return spec
+
+
+def before_damping(spec):
+    """Recognize the exact previous code only for unchanged absolute damping."""
+    upgrade = read(Path(__file__).with_name("object_batch_upgrade.json"))
+    spec = before_mesh(spec)
+    if "damping" not in spec.get("force_qp", {}) and upgrade["damping"].items() <= spec["code"].items():
+        code = {k: v for k, v in spec["code"].items() if k not in upgrade["damping"]}
+        return dict(spec, code={**code, **upgrade["pre_damping"]})
+    return spec
+
+
+def before_preload(spec):
+    """Only the original runners can resume checkpoints from before arm E."""
+    upgrade = read(Path(__file__).with_name("object_batch_upgrade.json"))
+    spec = before_damping(spec)
+    if "preload_n" not in spec.get("force_qp", {}) and upgrade["preload"].items() <= spec["code"].items():
+        return dict(spec, code={**spec["code"], **upgrade["pre_preload"]})
+    return spec
+
+
+def before_qp(spec):
+    """Only match unchanged legacy paths across the opt-in paired QP extension."""
+    upgrade = read(Path(__file__).with_name("object_batch_upgrade.json"))
+    spec = before_preload(spec)
+    if "force_qp" not in spec and upgrade["qp"].items() <= spec["code"].items():
+        code = {k: v for k, v in spec["code"].items() if k not in upgrade["qp"]}
+        return dict(spec, code={**code, **upgrade["pre_qp"]})
     return spec
 
 
@@ -163,8 +245,10 @@ def resume_config(root, spec, *, check_only):
     """Older frozen runs always used settling. Never share results across initial poses."""
     path = root / "config.json"
     saved = read(path)
-    if saved == spec:
+    if saved in (spec, before_mesh(spec), before_damping(spec), before_preload(spec), before_qp(spec)):
         return
+    if "force_qp" in spec:
+        raise ValueError("Different QP configuration, inputs, code or device. Use a fresh --output.")
     upgrade = read(Path(__file__).with_name("object_batch_upgrade.json"))
     pre_mass = before_mass(spec)
     if saved == pre_mass:
@@ -220,13 +304,23 @@ def run(args):
         return smoke(args)
     frozen = args.mode == "frozen"
     if frozen:
-        from .frozen import frozen_plan, iter_frozen, pending_recordings
+        from .frozen import frozen_plan
 
         pairs = frozen_plan(args.input, args.cases, args.fingers)
     else:
         pairs = [(name, n) for name in args.cases for n in args.fingers]
     comparison = None
-    if args.hrdex_mass:
+    if args.damping:
+        from .damping import DampingStudy
+
+        comparison = DampingStudy(args, pairs)
+        pairs = comparison.pairs
+    elif args.force_qp:
+        from .qp_study import ForceStudy
+
+        comparison = ForceStudy(args, pairs)
+        pairs = comparison.pairs
+    elif args.hrdex_mass:
         from .mass import MassComparison
 
         comparison = MassComparison(args, pairs)
@@ -234,6 +328,8 @@ def run(args):
     spec = config(args, pairs, info)
     if comparison is not None:
         spec["mass_source"] = comparison.metadata
+    if args.force_qp:
+        spec["force_qp"] = comparison.settings
     root = args.output
     print(f"{args.mode} / {args.stage} | {len(pairs)} pairs | {root}")
     if frozen:
@@ -242,12 +338,47 @@ def run(args):
             if args.no_settle
             else "Settled pose | pre-lift rest check enabled"
         )
-    done = {}
     if args.resume:
         resume_config(root, spec, check_only=args.plan)
-        done = completed_pairs(root, pairs)
+    elif not args.plan:
+        if root.exists():
+            raise FileExistsError(f"{root} exists. Use --resume or a fresh --output.")
+        root.mkdir(parents=True)
+        checkpoint(root / "config.json", spec)
+
+    arms = comparison.run_arms if args.force_qp else (None,)
+    records = {}
+    for arm in arms:
+        folder = root / arm if arm else root
+        records[arm] = completed_pairs(folder, pairs) if args.resume else {}
+        if arm:
+            comparison.register(arm, records[arm])
+        elif comparison is not None:
+            comparison.validate_resume(records[arm])
+
+    errors = 0
+    for arm in arms:
+        group = copy(args)
+        if arm:
+            group.output = root / arm
+            if args.damping:
+                group.normal_damping = DAMPING_ARMS[arm]
+            if not args.plan:
+                group.output.mkdir(exist_ok=True)
+            print(f"QP {arm} | {group.output}")
+        errors += run_group(group, pairs, records[arm], comparison, arm)
+    if not args.plan:
         if comparison is not None:
-            comparison.validate_resume(done)
+            print(root / ("comparison.md" if args.force_qp else "mass_comparison.md"))
+        if errors:
+            raise SystemExit(f"Errors or missing: {errors}. Inspect logs and --resume.")
+
+
+def run_group(args, pairs, done, comparison, arm, *, prepare=None):
+    from .frozen import iter_frozen, pending_recordings
+
+    root = args.output
+    frozen = args.mode == "frozen"
     todo = [key for key in pairs if key not in done]
     print(f"{len(done)}/{len(pairs)} complete | {len(todo)} remaining")
     batch_objects = frozen and (args.gpu_only or args.hybrid)
@@ -264,13 +395,7 @@ def run(args):
         if not frozen:
             trials = sum(len(load_case(args.input, *pair).loads) for pair in pairs)
             print(f"Verified {trials} stored load commands")
-        return
-
-    if not args.resume:
-        if root.exists():
-            raise FileExistsError(f"{root} exists. Use --resume or a fresh --output.")
-        root.mkdir(parents=True)
-        checkpoint(root / "config.json", spec)
+        return 0
     counts = Counter(n for _, n in pairs)
 
     def publish():
@@ -291,7 +416,9 @@ def run(args):
     if todo:
         print("CUDA kernel compilation may take minutes on first use.")
         attempt = Path(mkdtemp(prefix="batch_", dir=root))
-        if frozen:
+        if prepare is not None:
+            stream = prepare(attempt, remaining, set(todo))
+        elif frozen:
             stream = iter_frozen(
                 args.input,
                 attempt,
@@ -300,6 +427,8 @@ def run(args):
                 pending=set(todo),
                 no_settle=args.no_settle,
                 **({"masses": comparison.masses} if comparison is not None else {}),
+                **({"qp_arm": arm} if arm else {}),
+                **({"preload_n": comparison.settings["preload_n"]} if arm in PRELOAD_ARMS else {}),
             )
         else:
             stream = ((name, n, load_case(args.input, name, n), "ready") for name, n in todo)
@@ -310,6 +439,8 @@ def run(args):
         start = perf_counter()
         for row in results:
             name, n = row["case"], row["fingers"]
+            if arm:
+                comparison.validate(arm, (name, n), row)
             path = root / "pairs" / name / f"{n}f.json"
             path.parent.mkdir(parents=True, exist_ok=True)
             checkpoint(path, row)
@@ -329,10 +460,7 @@ def run(args):
     publish()
     errors = sum(bool(r.get("dot_error") or r.get("hand_error")) for r in done.values())
     print(root / "report.md")
-    if comparison is not None:
-        print(root / "mass_comparison.md")
-    if errors or len(done) != len(pairs):
-        raise SystemExit(f"Errors: {errors}, missing: {len(pairs) - len(done)}. Inspect logs and --resume.")
+    return errors + len(pairs) - len(done)
 
 
 if __name__ == "__main__":

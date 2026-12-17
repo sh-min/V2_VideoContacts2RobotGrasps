@@ -16,6 +16,26 @@ from .contacts import collision_ids
 
 
 
+# Shared with the Warp servo. Modes apply only after lift starts.
+NORMAL_DAMPING = {"absolute": 0, "off": 1, "lift": 2, "object": 3}
+
+
+def damping_velocity(mode, velocity, goal_velocity, object_qvel, rotation, points):
+    """Relative probe velocity for normal damping, expressed in world axes."""
+    if mode == "absolute":
+        return velocity
+    if mode == "off":
+        return np.zeros_like(velocity)
+    if mode == "lift":
+        return velocity - goal_velocity
+    if mode == "object":
+        # Free joint: world velocity at the body origin, local angular velocity.
+        # The assigned points are relative to that same origin, not the COM.
+        anchor_velocity = object_qvel[:3] + np.cross(object_qvel[3:6], points) @ rotation.T
+        return velocity - anchor_velocity
+    raise ValueError(f"Unknown normal damping mode: {mode}")
+
+
 @dataclass(frozen=True)
 class Settings:
     radius_m: float = .004
@@ -39,9 +59,11 @@ def smooth(progress, duration):
 
 def run_prepared(case, source, pose_path, output_root, check_inputs, inputs, output=None, *, target_path=None,
                  settings=Settings(), probe_alignment_m=0., normal_force_targets_n=None,
-                 approach_pad_path=None, align_approach_endpoint=False, torsion_m=0.):
+                 approach_pad_path=None, align_approach_endpoint=False, torsion_m=0., normal_damping="absolute"):
     """Evaluate already-verified probe sites on a pinned scene."""
     s = settings
+    if normal_damping not in NORMAL_DAMPING or (normal_damping != "absolute" and normal_force_targets_n is None):
+        raise ValueError("Expected a supported damping mode and mesh-normal force targets")
     xml, targets, vertices, fingerprint = inputs
     pose = homogeneous(np.load(pose_path, allow_pickle=False))
     normals = targets["normal_object"] @ pose[:3, :3].T
@@ -199,8 +221,12 @@ def run_prepared(case, source, pose_path, output_root, check_inputs, inputs, out
                 reference = squeeze * normal_force_targets_n
                 measured = np.sum(reading.forces * inward, axis=1)
                 correction = .30 * np.clip(reference - measured, -reference, reference)
-                normal_damping = s.damping_ns_m * np.sum(velocity * inward, axis=1)
-                servo += (reference + correction - normal_damping)[:, None] * inward
+                relative = damping_velocity(
+                    normal_damping if lift_enabled else "absolute", velocity, goal_vel,
+                    d.qvel[:6], rotation, targets["point_object"],
+                )
+                damping = s.damping_ns_m * np.sum(relative * inward, axis=1)
+                servo += (reference + correction - damping)[:, None] * inward
             scene.step(servo - s.probe_mass_kg * m.opt.gravity)
             reading = record(active_phase, goal)
 
@@ -234,6 +260,8 @@ def run_prepared(case, source, pose_path, output_root, check_inputs, inputs, out
                    initial_pose_sha256=digest(pose_path))
     if torsion_m:
         summary['controller']['torsion_m'] = torsion_m
+    if normal_damping != "absolute":
+        summary["controller"]["normal_damping"] = normal_damping
     if approach is not None:
         summary['approach'] = dict(duration_s=float(approach.x[-1]), endpoint_aligned=align_approach_endpoint,
                                    initial_probe_centers_world_m=reset_centers.tolist(),
