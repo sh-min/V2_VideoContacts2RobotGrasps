@@ -4,6 +4,28 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1
 export MUJOCO_GL="${MUJOCO_GL:-egl}" CGR_MODEL_DIR="$PWD/models"
+if [[ ${1:-} == allocate ]]; then
+    shift
+    exec .venv/bin/python -B -u -m experiments.contact_allocation "$@"
+fi
+if [[ ${1:-} == pivot ]]; then
+    shift
+    exec .venv/bin/python -B -u -m experiments.dot_pivot "$@"
+fi
+if [[ ${1:-} == support ]]; then
+    shift
+    exec .venv/bin/python -B -u -m experiments.lift_support "$@"
+fi
+if [[ ${1:-} == contact ]]; then
+    # Reuse J's fitted hand and its DOT recording for the failure-only CPU study.
+    shift
+    exec .venv/bin/python -B -u -m experiments.contact_tracking "$@"
+fi
+if [[ ${1:-} == ik ]]; then
+    # J reuses the measured I trajectories. Native IK and replay need only the CPU environment.
+    shift
+    exec .venv/bin/python -B -u -m experiments.contact_ik "$@"
+fi
 env_dir="${IROS_GPU_ENV:-$HOME/.cache/iros2027-gpu/venv}"
 if [[ ! -x .venv/bin/python ]]; then
     echo "Missing .venv/bin/python. See README.md." >&2
