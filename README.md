@@ -2,9 +2,38 @@
 
 사람의 파지 영상에서 손가락 수에 맞는 접촉점(DOT)을 생성하고, MuJoCo에서 DOT 인양과 로봇손 전이를 평가한다.
 
-## 최근 실험 · 2026-12-16
+## 실험 현황 · 2026-12-17
 
-[인양 결과와 사례별 CSV](benchmarks/gpu_lift/README.md) · [GPU 실행 환경과 명령](GPU_LIFT.md) · [1단계 입력 준비](DOT_STAGE1.md) · [연구 기록](TODO.md)
+[손별 결과와 실험별 분모](benchmarks/contact_studies/README.md) · [인양 판정 CSV](benchmarks/contact_studies/lift.csv) · [도달 가능성 판정 CSV](benchmarks/contact_studies/placement.csv) · [연구 기록](TODO.md)
+
+HRDexDB에서 질량이 공개된 물체 75종의 시연 334개에 2·3·4·5지를 적용했다.
+아래 표는 시연과 손을 한 쌍으로 집계한다. **인양과 정적 배치는 조건 문자를 별도로 사용한다.**
+
+| 실험 | 대상 | 결과 |
+|---|---|---:|
+| 인양 I · 원본 메시와 정밀 CoACD | 전체에서 DOT 인양 성공 | 569/1,336 (42.6%) |
+| 인양 J · 손 자세와 접근 경로 보정 | I의 DOT 인양 성공 중 로봇손도 성공 | 327/569 (57.5%) |
+| 인양 I → J | 전체에서 두 단계 모두 성공 | 327/1,336 (24.5%) |
+| 정적 배치 A · 기존 DOT 고정 | 초기 자세 7개 중 하나 이상 통과 | 449/1,336 (33.6%) |
+| 정적 배치 B · DOT 재생성 | 모든 손가락의 접촉 조건과 충돌 검사 통과 | 972/1,336 (72.8%) |
+| 정적 배치 F · 손가락별 도달 범위로 IK 초기화 | B 실패군에서 배치 성공 | 116/364 (31.9%) |
+
+**진행 중인 F·G 전체 비교**에서는 B 성공 972건의 유지 여부와 실패 364건의 복구 여부를 함께 확인한다.
+G는 한 손목 자세에서 손가락별 위치와 접촉 방향이 모두 맞는 표면을 찾아 DOT을 생성한다.
+두 방법은 독립적으로 실행하며, 이번 비교는 정지한 물체에서의 접촉 자세까지 평가한다.
+
+| 실행 안내 | 내용 |
+|---|---|
+| [인양 C~I와 로봇손 전이 J~N](GPU_LIFT.md) | 질량과 접촉력 최적화, 압착력 유지, 감쇠, 메시와 손 제어 비교 |
+| [고정 DOT 검사 A](experiments/dot_reachability/study.py) · [DOT 재생성 B](experiments/reachable_dots/README.md) | 공통 손목에서 패드 위치와 법선, 관절 범위, 충돌 검사 |
+| [표면 투영 C](experiments/projected_dots/README.md) · [초기 자세와 IK 계산량 C~F](experiments/workspace_dots/README.md) | B 실패 364건에서 손끝 관통과 초기 자세의 영향 비교 |
+| [표면에서 DOT을 생성하는 G와 F 전체 비교](experiments/surface_workspace/README.md) | 동일한 1,336건에서 두 방법의 성공 유지, 복구, 탈락 집계 |
+
+저장소 루트에서 `python3 -B benchmarks/contact_studies/verify.py`를 실행하면 원본 데이터 없이 완료된 결과를 검산할 수 있다.
+
+## 기존 1단계와 인양 질량 비교
+
+[인양 결과와 사례별 CSV](benchmarks/gpu_lift/README.md) · [GPU 실행 환경과 명령](GPU_LIFT.md) · [1단계 입력 준비](DOT_STAGE1.md)
 
 **1단계 DOT 생성은 1,624/1,624건 성공했다.** 정적 평형, DOT 인양, 로봇손 인양은 각각 별도로 평가한다. 아래 실험은 `dot-stage1-v1`에서 Position 보정을 거친 접촉점과 초기 영상 자세를 고정했다. 손가락 수는 2·3·4·5지이며 각 칸의 분모는 해당 조건의 전체 대상 수다.
 

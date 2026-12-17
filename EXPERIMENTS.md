@@ -29,7 +29,7 @@ bash run_compare.sh experiments --workers 4 --resume
 
 면적이 0인 삼각형 때문에 최근접점의 좌표가 유효하지 않으면 해당 관측만 유효한 면에 다시 투영한다. 가느다란 삼각형에서 좌표 오차가 남으면 세 변과 면 내부의 최근접점을 직접 계산하고, 메시까지의 실제 거리와 대조한다. 기존 삼각형 번호 체계와 정상 관측은 유지한다. 검증에 실패하면 해당 시연의 `group_error.log`에 예외를 남긴다.
 
-커밋 `cee2bc6` 또는 `71d6f36`에서 시작한 실행은 투영 오류 수정에 한해 [파일 해시](video_grasps/compare/mesh_retry.json)를 대조한 후 재개할 수 있다. 재개 시 이전 설정을 각각 `config.before-mesh-retry.json` 또는 `config.before-thin-triangle-retry.json`으로 보존한다. 그 밖에 소스, 패키지 버전, 기준 입력 또는 설정이 바뀌었다면 새 `--output`을 지정한다.
+커밋 `5920942` 또는 `8d6a029`에서 시작한 실행은 투영 오류 수정에 한해 [파일 해시](video_grasps/compare/mesh_retry.json)를 대조한 후 재개할 수 있다. 재개 시 이전 설정을 각각 `config.before-mesh-retry.json` 또는 `config.before-thin-triangle-retry.json`으로 보존한다. 그 밖에 소스, 패키지 버전, 기준 입력 또는 설정이 바뀌었다면 새 `--output`을 지정한다.
 
 물체와 손을 제한하거나, 인양 없이 DOT 배치와 정적 평형만 평가할 수도 있다.
 
