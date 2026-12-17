@@ -4,6 +4,26 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1
 export MUJOCO_GL="${MUJOCO_GL:-egl}" CGR_MODEL_DIR="$PWD/models"
+if [[ ${1:-} == surface-dots ]]; then
+    shift
+    exec .venv/bin/python -B -u -m experiments.surface_workspace "$@"
+fi
+if [[ ${1:-} == workspace-dots ]]; then
+    shift
+    exec .venv/bin/python -B -u -m experiments.workspace_dots "$@"
+fi
+if [[ ${1:-} == project-dots ]]; then
+    shift
+    exec .venv/bin/python -B -u -m experiments.projected_dots "$@"
+fi
+if [[ ${1:-} == reach-dots ]]; then
+    shift
+    exec .venv/bin/python -B -u -m experiments.reachable_dots "$@"
+fi
+if [[ ${1:-} == reach ]]; then
+    shift
+    exec .venv/bin/python -B -u -m experiments.dot_reachability "$@"
+fi
 if [[ ${1:-} == allocate ]]; then
     shift
     exec .venv/bin/python -B -u -m experiments.contact_allocation "$@"
