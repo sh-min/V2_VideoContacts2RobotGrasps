@@ -4,6 +4,10 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1
 export MUJOCO_GL="${MUJOCO_GL:-egl}" CGR_MODEL_DIR="$PWD/models"
+if [[ ${1:-} == direct-hand ]]; then
+    shift
+    exec .venv/bin/python -B -u -m experiments.direct_hand "$@"
+fi
 if [[ ${1:-} == surface-dots ]]; then
     shift
     exec .venv/bin/python -B -u -m experiments.surface_workspace "$@"
@@ -76,6 +80,38 @@ fi
 if [[ ! -x "$env_dir/bin/python" ]]; then
     echo "Run bash run_gpu.sh setup first" >&2
     exit 1
+fi
+if [[ ${1:-} == lift-distance ]]; then
+    shift
+    exec "$env_dir/bin/python" -B -u -m experiments.lift_distance "$@"
+fi
+if [[ ${1:-} == priority-lift ]]; then
+    shift
+    exec "$env_dir/bin/python" -B -u -m experiments.priority_lift "$@"
+fi
+if [[ ${1:-} == rotation-control ]]; then
+    shift
+    exec "$env_dir/bin/python" -B -u -m experiments.rotation_control "$@"
+fi
+if [[ ${1:-} == settle-first ]]; then
+    shift
+    exec "$env_dir/bin/python" -B -u -m experiments.settle_first "$@"
+fi
+if [[ ${1:-} == dot-seating ]]; then
+    shift
+    exec "$env_dir/bin/python" -B -u -m experiments.dot_seating "$@"
+fi
+if [[ ${1:-} == online-force-parallel ]]; then
+    shift
+    exec "$env_dir/bin/python" -B -u -m experiments.parallel_force "$@"
+fi
+if [[ ${1:-} == online-force ]]; then
+    shift
+    exec "$env_dir/bin/python" -B -u -m experiments.online_force "$@"
+fi
+if [[ ${1:-} == surface-lift ]]; then
+    shift
+    exec "$env_dir/bin/python" -B -u -m experiments.surface_lift "$@"
 fi
 if [[ ${1:-} == mesh ]]; then
     shift
