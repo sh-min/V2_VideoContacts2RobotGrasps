@@ -2,7 +2,36 @@
 
 사람의 파지 영상에서 손가락 수에 맞는 접촉점(DOT)을 생성하고, MuJoCo에서 DOT 인양과 로봇손 전이를 평가한다.
 
-## 실험 현황 · 2026-12-17
+## 실험 현황 · 2026-12-18
+
+[표면 DOT 실험 결과와 재현 방법](benchmarks/surface_lift/README.md) · [명령 거리별 판정](benchmarks/surface_lift/distance.csv) · [접근 경로와 후보 선별](benchmarks/surface_lift/approach.csv) · [계획·실측 접촉력](benchmarks/surface_lift/limits.csv)
+
+HRDexDB의 질량 공개 물체 75종, 시연 334개와 손 4종을 조합한 **1,336건**을 평가했다.
+전체 거리 비교에서 DOT에 15 cm 상승을 명령한 Q15가 물체 최하단 8 cm 유지와 접촉 조건을 가장 많이 충족했다.
+
+| 실험 | 판정 | 성공/대상 |
+|---|---|---:|
+| [공통 손목에서 표면 탐색 G](experiments/surface_workspace/README.md) | 닫힌 손의 접촉과 충돌 검사 | 1,281/1,336 (95.9%) |
+| [G의 DOT 인양](experiments/surface_lift/README.md) | 8 cm 유지와 접촉 조건 | 415/1,336 (31.1%) |
+| [G의 로봇손 전이](experiments/surface_lift/README.md) | DOT 인양 후 손으로도 물체를 들어 유지 | 352/415 (84.8%), 전체 352/1,336 (26.3%) |
+| [물체 안착 후 힘 재계획 Q](experiments/settle_first/README.md) | DOT 10 cm 명령, 엄격 8 cm 성공 | 664/1,336 (49.7%) |
+| [상승 거리 비교 Q15](experiments/lift_distance/README.md) | DOT 15 cm 명령, 엄격 8 cm 성공 | **734/1,336 (54.9%)** |
+
+G에서 로봇손의 동작 유효성과 관통 검사까지 적용한 엄격 손 성공은 0/1,336건이다.
+Q15에서는 DOT 인양을 평가했다. 성공 734건 중 663건이 닫힌 손 자세 검사도 통과했으며, 로봇손 인양은 별도 검증이 필요하다.
+
+### 선택한 사례에서의 후속 비교
+
+| 실험 | 대상 선정 | 엄격 8 cm 성공 |
+|---|---|---:|
+| [접근 경로 검증 D](experiments/approach_dots/README.md) | Q15에서 8 cm 미도달 254건과 성공 129건 | 116/383 (30.3%) |
+| [후보 선별 E](experiments/physical_shortlist/README.md) | D에서 상승 후 8 cm 미도달 | 17/162 (10.5%) |
+| [힘 계획 한도 비교](experiments/qp_limits/README.md) | E에서 상승 후 8 cm 미도달 | 상한만 변경 10/119 (8.4%), 계획 마찰계수도 변경 11/119 (9.2%) |
+
+마지막 비교에서 네 조건을 각각 119건에 적용했다. 기존 성공 사례의 유지 여부는 측정하지 않았으므로 위 복구 건수를 전체 성공 건수에 합산하지 않는다.
+원본 데이터 없이 `python3 -B benchmarks/surface_lift/verify.py`로 CSV와 각 단계의 대상 선정을 검산할 수 있다.
+
+## 이전 인양·배치 실험 · 2026-12-17
 
 [손별 결과와 실험별 분모](benchmarks/contact_studies/README.md) · [인양 판정 CSV](benchmarks/contact_studies/lift.csv) · [도달 가능성 판정 CSV](benchmarks/contact_studies/placement.csv) · [연구 기록](TODO.md)
 
@@ -18,9 +47,8 @@ HRDexDB에서 질량이 공개된 물체 75종의 시연 334개에 2·3·4·5지
 | 정적 배치 B · DOT 재생성 | 모든 손가락의 접촉 조건과 충돌 검사 통과 | 972/1,336 (72.8%) |
 | 정적 배치 F · 손가락별 도달 범위로 IK 초기화 | B 실패군에서 배치 성공 | 116/364 (31.9%) |
 
-**진행 중인 F·G 전체 비교**에서는 B 성공 972건의 유지 여부와 실패 364건의 복구 여부를 함께 확인한다.
-G는 한 손목 자세에서 손가락별 위치와 접촉 방향이 모두 맞는 표면을 찾아 DOT을 생성한다.
-두 방법은 독립적으로 실행하며, 이번 비교는 정지한 물체에서의 접촉 자세까지 평가한다.
+[F·G 전체 비교](benchmarks/surface_lift/README.md)에서 F는 B 성공 972건 중 965건을 유지했고 G는 963건을 유지했다.
+B 실패 364건 중 F는 116건, G는 318건을 복구했다.
 
 | 실행 안내 | 내용 |
 |---|---|
