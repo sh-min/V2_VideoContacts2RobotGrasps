@@ -81,6 +81,18 @@ if [[ ! -x "$env_dir/bin/python" ]]; then
     echo "Run bash run_gpu.sh setup first" >&2
     exit 1
 fi
+if [[ ${1:-} == qp-limits ]]; then
+    shift
+    exec "$env_dir/bin/python" -B -u -m experiments.qp_limits "$@"
+fi
+if [[ ${1:-} == physical-shortlist ]]; then
+    shift
+    exec "$env_dir/bin/python" -B -u -m experiments.physical_shortlist "$@"
+fi
+if [[ ${1:-} == approach-dots ]]; then
+    shift
+    exec "$env_dir/bin/python" -B -u -m experiments.approach_dots "$@"
+fi
 if [[ ${1:-} == lift-distance ]]; then
     shift
     exec "$env_dir/bin/python" -B -u -m experiments.lift_distance "$@"
